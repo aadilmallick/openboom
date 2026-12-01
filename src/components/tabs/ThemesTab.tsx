@@ -1,6 +1,7 @@
 import { useRef } from 'react'
-import { Image, Palette, Type, Upload } from 'lucide-react'
+import { Image, Package, Palette, Type, Upload } from 'lucide-react'
 import { FONT_PAIRS, LOGO_CORNERS, THEME_PRESETS } from '../../lib/options'
+import { downloadBrandKit, importBrandKit } from '../../lib/brandKit'
 import { ACCENTS } from '../../lib/options'
 import { useAssetUrl } from '../../hooks/useAssetUrl'
 import { uploadAsset } from '../../storage/assets'
@@ -17,6 +18,7 @@ export function ThemesTab() {
   const toast = useRuntimeStore((state) => state.toast)
   const logoFileRef = useRef<HTMLInputElement>(null)
   const wallFileRef = useRef<HTMLInputElement>(null)
+  const kitFileRef = useRef<HTMLInputElement>(null)
   const logoUrl = useAssetUrl(theme.logoAssetId)
   const wallpaperUrl = useAssetUrl(theme.backdropAssetId)
 
@@ -34,6 +36,42 @@ export function ThemesTab() {
 
   return (
     <div className="space-y-7">
+      <Section title="Brand kit" icon={<Package className="size-3.5" />}>
+        <p className="text-[10.5px] leading-relaxed text-ink-500">
+          One JSON file carrying your theme, layout, timer and artwork — hand it to a teammate to match the show exactly.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void downloadBrandKit()}
+            data-testid="brand-export"
+          >
+            <Package className="size-3.5" />
+            Export kit
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => kitFileRef.current?.click()} data-testid="brand-import-button">
+            <Upload className="size-3.5" />
+            Import kit
+          </button>
+        </div>
+        <input
+          ref={kitFileRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          data-testid="brand-import"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (!file) return
+            void importBrandKit(file).catch((error: unknown) =>
+              toast(error instanceof Error ? error.message : 'That brand kit could not be read', 'error'),
+            )
+          }}
+        />
+      </Section>
+
       <Section title="Style" icon={<Palette className="size-3.5" />}>
         <div className="grid grid-cols-2 gap-2">
           {THEME_PRESETS.map((preset) => (

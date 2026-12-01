@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Download, Loader2, Scissors, Trash2, X } from 'lucide-react'
+import { Download, Loader2, Scissors, Smartphone, Trash2, X } from 'lucide-react'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 import { clamp, exportName, formatBytes, formatDuration } from '../lib/format'
 import { removeRecording } from '../lib/library'
 import { getRecordingFile } from '../storage/opfs'
 import { useRuntimeStore } from '../store/useRuntimeStore'
+import { Segmented } from './ui'
+
+type Aspect = 'wide' | 'vertical'
+
+const ASPECTS: { id: Aspect; label: string }[] = [
+  { id: 'wide', label: '16:9' },
+  { id: 'vertical', label: '9:16' },
+]
 
 export function TrimModal() {
   const modal = useRuntimeStore((state) => state.modal)
@@ -14,11 +23,13 @@ export function TrimModal() {
   const [url, setUrl] = useState<string | null>(null)
   const [start, setStart] = useState(0)
   const [end, setEnd] = useState(0)
+  const [aspect, setAspect] = useState<Aspect>('wide')
   const [progress, setProgress] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const createdUrl = useRef<string | null>(null)
+  const trapRef = useFocusTrap<HTMLDivElement>(modal === 'trim' && !!target)
 
   useEffect(() => {
     if (modal !== 'trim' || !target) return
@@ -49,19 +60,33 @@ export function TrimModal() {
 
   const duration = target?.durationSec ?? 0
   const selection = Math.max(0, end - start)
-  const markers = useMemo(() => (target?.clips ?? []).filter((clip) => clip > 0 && clip < duration), [target, duration])
+  const markers = useMemo(
+    () => (target?.clips ?? []).filter((clip) => clip > 0.15 && clip < duration - 0.15).sort((a, b) => a - b),
+    [target, duration],
+  )
+  const segments = useMemo(() => {
+    const bounds = [0, ...markers, duration]
+    return bounds.slice(0, -1).map((segmentStart, index) => ({
+      index,
+      start: segmentStart,
+      end: bounds[index + 1],
+    }))
+  }, [markers, duration])
 
   if (modal !== 'trim' || !target) return null
 
-  const exportSelection = async () => {
+  const runExport = async (from: number, to: number, name: string) => {
     if (!file) return
     setBusy(true)
     setProgress(0)
     try {
       const { saveBlob, trimRecording } = await import('../engine/Trimmer')
-      const blob = await trimRecording(file, target.extension, start, end, (value) => setProgress(value))
-      const outcome = await saveBlob(blob, exportName(target.title, target.extension, 'trimmed'))
-      if (outcome !== 'canceled') toast('Trimmed take exported', 'success')
+      const blob = await trimRecording(file, target.extension, from, to, {
+        vertical: aspect === 'vertical',
+        onProgress: setProgress,
+      })
+      const outcome = await saveBlob(blob, exportName(name, target.extension))
+      if (outcome !== 'canceled') toast(aspect === 'vertical' ? '9:16 clip exported' : 'Clip exported', 'success')
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Trim failed', 'error')
     } finally {
@@ -101,7 +126,7 @@ export function TrimModal() {
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Trim and export" data-testid="trim-modal">
-      <div className="modal-panel max-w-3xl">
+      <div className="modal-panel max-w-3xl" ref={trapRef} tabIndex={-1}>
         <header className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div>
             <h2 className="text-sm font-semibold text-white">Trim &amp; export</h2>
@@ -122,7 +147,7 @@ export function TrimModal() {
           </button>
         </header>
 
-        <div className="space-y-4 p-5">
+        <div className="scroll-area max-h-[78vh] space-y-4 p-5">
           <div className="overflow-hidden rounded-xl border border-white/10 bg-black">
             {url ? (
               <video
@@ -130,7 +155,7 @@ export function TrimModal() {
                 src={url}
                 controls
                 playsInline
-                className="max-h-[46vh] w-full bg-black"
+                className="max-h-[40vh] w-full bg-black"
                 data-testid="trim-video"
               />
             ) : (
@@ -205,10 +230,17 @@ export function TrimModal() {
               </label>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[10px] text-ink-500">
-                Clip breaks from pause/resume are marked in amber — drag the handles around them.
-              </p>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="w-[190px]">
+                <span className="label mb-1.5 block">Aspect</span>
+                <Segmented
+                  label="Export aspect"
+                  testId="trim-aspect"
+                  options={ASPECTS}
+                  value={aspect}
+                  onChange={setAspect}
+                />
+              </div>
               <div className="flex items-center gap-2">
                 <button type="button" className="btn btn-sm" onClick={() => void saveFull()} disabled={busy || !file}>
                   <Download className="size-3.5" />
@@ -217,22 +249,53 @@ export function TrimModal() {
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
-                  onClick={() => void exportSelection()}
+                  onClick={() => void runExport(start, end, `${target.title} trimmed`)}
                   disabled={busy || !file || selection < 0.15}
                   data-testid="export-trim"
                 >
-                  {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Scissors className="size-3.5" />}
-                  Export trimmed {target.extension.toUpperCase()}
+                  {busy ? <Loader2 className="size-3.5 animate-spin" /> : aspect === 'vertical' ? <Smartphone className="size-3.5" /> : <Scissors className="size-3.5" />}
+                  Export {aspect === 'vertical' ? '9:16 ' : 'trimmed '}
+                  {target.extension.toUpperCase()}
                 </button>
               </div>
             </div>
 
             {progress !== null ? (
               <div className="h-1 overflow-hidden rounded-full bg-white/10">
-                <div className="h-full rounded-full bg-brand-400 transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />
+                <div
+                  className="h-full rounded-full bg-brand-400 transition-[width]"
+                  style={{ width: `${Math.round(progress * 100)}%` }}
+                />
               </div>
             ) : null}
           </div>
+
+          {segments.length > 1 ? (
+            <div className="space-y-2 rounded-xl border border-white/[0.07] bg-ink-950/60 p-3" data-testid="clip-list">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-400">
+                Clip breaks from pause/resume
+              </p>
+              {segments.map((segment) => (
+                <div key={segment.index} className="flex items-center gap-2 text-[11px]">
+                  <span className="kbd shrink-0">{segment.index + 1}</span>
+                  <span className="font-mono text-ink-400">
+                    {formatDuration(segment.start)} → {formatDuration(segment.end)}
+                  </span>
+                  <span className="text-ink-600">{formatDuration(segment.end - segment.start)}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm ml-auto"
+                    disabled={busy || !file || segment.end - segment.start < 0.15}
+                    onClick={() => void runExport(segment.start, segment.end, `${target.title} clip ${segment.index + 1}`)}
+                    data-testid={`export-clip-${segment.index}`}
+                  >
+                    <Scissors className="size-3" />
+                    Export
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           <div className="flex items-center justify-between">
             <button

@@ -1,11 +1,11 @@
 import { BACKDROPS, FONT_PAIRS } from '../lib/options'
 import { clamp, formatClock, formatDuration } from '../lib/format'
-import type { Geometry, ThemeSettings, TimerPosition } from '../types/studio'
+import type { Geometry, RenderImage, ThemeSettings, TimerPosition } from '../types/studio'
 
 type Particle = {
   kind: 'emoji' | 'confetti' | 'sticker'
   emoji?: string
-  image?: HTMLImageElement
+  image?: RenderImage
   x: number
   y: number
   vx: number
@@ -68,7 +68,7 @@ export class OverlayRenderer {
   private particles: Particle[] = []
   private spotlightUntil = 0
   private flashUntil = 0
-  private sticker: { image: HTMLImageElement; until: number; startedAt: number } | null = null
+  private sticker: { image: RenderImage; until: number; startedAt: number } | null = null
 
   triggerEmoji(emoji: string, now: number): void {
     const count = 18
@@ -121,7 +121,7 @@ export class OverlayRenderer {
     this.flashUntil = now + 520
   }
 
-  triggerSticker(image: HTMLImageElement, now: number, durationMs = 4000): void {
+  triggerSticker(image: RenderImage, now: number, durationMs = 4000): void {
     this.sticker = { image, until: now + durationMs, startedAt: now }
   }
 
@@ -148,21 +148,21 @@ export class OverlayRenderer {
     if (this.sticker) {
       const { image, until, startedAt } = this.sticker
       const life = (until - now) / (until - startedAt)
-      if (life <= 0 || !image.complete || !image.naturalWidth) {
+      if (life <= 0 || !image.width) {
         this.sticker = null
       } else {
         const inT = clamp((now - startedAt) / 320, 0, 1)
         const scale = 0.75 + 0.25 * inT
         const alpha = Math.min(1, life * 3) * inT
         const w = 420 * scale
-        const h = (image.naturalHeight / image.naturalWidth) * w
+        const h = (image.height / image.width) * w
         const x = 1920 - w - 96
         const y = 260 - h / 2
         ctx.save()
         ctx.globalAlpha = alpha
         ctx.shadowColor = 'rgba(0,0,0,0.5)'
         ctx.shadowBlur = 48
-        ctx.drawImage(image, x, y, w, h)
+        ctx.drawImage(image.source, x, y, w, h)
         ctx.restore()
       }
     }
@@ -213,15 +213,15 @@ export class OverlayRenderer {
   drawBackdrop(
     ctx: CanvasRenderingContext2D,
     theme: ThemeSettings,
-    wallpaper: HTMLImageElement | null,
+    wallpaper: RenderImage | null,
     now: number,
   ): void {
     const preset = BACKDROPS.find((b) => b.id === theme.backdrop) ?? BACKDROPS[1]
-    if (wallpaper && wallpaper.complete && wallpaper.naturalWidth > 0) {
-      const scale = Math.max(1920 / wallpaper.naturalWidth, 1080 / wallpaper.naturalHeight)
-      const w = wallpaper.naturalWidth * scale
-      const h = wallpaper.naturalHeight * scale
-      ctx.drawImage(wallpaper, (1920 - w) / 2, (1080 - h) / 2, w, h)
+    if (wallpaper && wallpaper.width > 0) {
+      const scale = Math.max(1920 / wallpaper.width, 1080 / wallpaper.height)
+      const w = wallpaper.width * scale
+      const h = wallpaper.height * scale
+      ctx.drawImage(wallpaper.source, (1920 - w) / 2, (1080 - h) / 2, w, h)
       ctx.fillStyle = 'rgba(6, 8, 12, 0.34)'
       ctx.fillRect(0, 0, 1920, 1080)
       return
@@ -358,12 +358,12 @@ export class OverlayRenderer {
   drawLogo(
     ctx: CanvasRenderingContext2D,
     theme: ThemeSettings,
-    logo: HTMLImageElement | null,
+    logo: RenderImage | null,
     margin = 64,
   ): void {
-    if (!theme.showLogo || !logo || !logo.complete || !logo.naturalWidth) return
+    if (!theme.showLogo || !logo || !logo.width) return
     const base = 96 * (theme.logoScale / 100)
-    const ratio = logo.naturalHeight / logo.naturalWidth
+    const ratio = logo.height / logo.width
     const w = base
     const h = base * ratio
     const x = theme.logoCorner.includes('l') ? margin : 1920 - margin - w
@@ -371,14 +371,14 @@ export class OverlayRenderer {
     ctx.save()
     ctx.shadowColor = 'rgba(0,0,0,0.4)'
     ctx.shadowBlur = 24
-    ctx.drawImage(logo, x, y, w, h)
+    ctx.drawImage(logo.source, x, y, w, h)
     ctx.restore()
   }
 
   drawLowerThird(
     ctx: CanvasRenderingContext2D,
     theme: ThemeSettings,
-    logo: HTMLImageElement | null,
+    logo: RenderImage | null,
     now: number,
   ): void {
     if (!theme.showLowerThird) return
@@ -621,7 +621,7 @@ export class OverlayRenderer {
     ctx: CanvasRenderingContext2D,
     rect: Geometry,
     theme: ThemeSettings,
-    logo: HTMLImageElement | null,
+    logo: RenderImage | null,
     message: string,
   ): void {
     const { display, body } = fontFor(theme)
@@ -696,11 +696,11 @@ export class OverlayRenderer {
     ctx.font = `600 ${Math.round(pillH * 0.42)}px ${display}`
     ctx.fillText(message || theme.statusMessage, centerX, centerY + 128 + pillH / 2 + 1)
 
-    if (logo && logo.complete && logo.naturalWidth) {
+    if (logo && logo.width) {
       const lw = Math.min(140, rect.w * 0.13)
-      const lh = (logo.naturalHeight / logo.naturalWidth) * lw
+      const lh = (logo.height / logo.width) * lw
       ctx.globalAlpha = 0.9
-      ctx.drawImage(logo, centerX - lw / 2, rect.y + rect.h - lh - 52, lw, lh)
+      ctx.drawImage(logo.source, centerX - lw / 2, rect.y + rect.h - lh - 52, lw, lh)
     }
     ctx.restore()
   }

@@ -1,11 +1,16 @@
 import { Camera, ExternalLink, MonitorUp, Radio, Video, X } from 'lucide-react'
 import { engine } from '../engine/StudioEngine'
+import { VirtualCamera } from '../engine/VirtualCamera'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 
 export function GoLiveModal() {
   const modal = useRuntimeStore((state) => state.modal)
   const setModal = useRuntimeStore((state) => state.setModal)
   const toast = useRuntimeStore((state) => state.toast)
+  const cameraTrack = useRuntimeStore((state) => state.cameraTrack)
+  const supported = VirtualCamera.supported()
+  const trapRef = useFocusTrap<HTMLDivElement>(modal === 'golive')
 
   if (modal !== 'golive') return null
 
@@ -16,7 +21,7 @@ export function GoLiveModal() {
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Go live" data-testid="golive-modal">
-      <div className="modal-panel max-w-2xl">
+      <div className="modal-panel max-w-2xl" ref={trapRef} tabIndex={-1}>
         <header className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <span className="flex size-9 items-center justify-center rounded-xl bg-emerald-400/15 text-emerald-300">
@@ -94,6 +99,47 @@ export function GoLiveModal() {
             The Stage window is a confidence monitor too: because it receives the composited output, it shows exactly what
             other people see — never a mirrored self-view.
           </div>
+
+          <article className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
+            <div className="flex items-center gap-2">
+              <span className="flex size-7 items-center justify-center rounded-lg bg-sky-400/15 text-sky-300">
+                <Camera className="size-3.5" />
+              </span>
+              <h3 className="text-[13px] font-semibold text-white">3 · OpenBoom Camera track</h3>
+              <span className="chip ml-auto border-sky-400/25 bg-sky-400/10 text-sky-300">
+                {supported ? 'Chrome' : 'Unavailable'}
+              </span>
+            </div>
+            <p className="mt-3 text-[11.5px] leading-relaxed text-ink-400">
+              A real <span className="text-ink-100">1080p MediaStreamTrack</span> generated from the composite with
+              WebCodecs timestamps. Feed it to an <span className="text-ink-100">RTCPeerConnection</span>, a
+              MediaRecorder, or any same-origin window — native apps still need the OBS step above for the moment, since
+              macOS only lets signed drivers register a system camera.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => engine.setCameraTrack(!cameraTrack)}
+                disabled={!supported}
+                data-testid="camera-track-toggle"
+                aria-pressed={cameraTrack}
+              >
+                <Camera className="size-3.5" />
+                {cameraTrack ? 'Stop camera track' : 'Start camera track'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => engine.openCameraPreview()}
+                disabled={!supported}
+                data-testid="camera-track-preview"
+              >
+                <ExternalLink className="size-3.5" />
+                Preview track
+              </button>
+            </div>
+          </article>
         </div>
       </div>
     </div>

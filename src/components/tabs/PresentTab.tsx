@@ -1,4 +1,4 @@
-import { LayoutTemplate, MonitorUp, Radio, RefreshCw, Square, ZoomIn } from 'lucide-react'
+import { Cpu, LayoutTemplate, MonitorUp, Radio, RefreshCw, Square, ZoomIn } from 'lucide-react'
 import { engine } from '../../engine/StudioEngine'
 import { LAYOUTS, PIP_CORNERS, PIP_SHAPES, PIP_SIZES, SPLIT_RATIOS } from '../../lib/options'
 import { cn } from '../../lib/format'
@@ -12,6 +12,7 @@ export function PresentTab() {
   const setLayout = useStudioStore((state) => state.setLayout)
   const screen = useRuntimeStore((state) => state.screen)
   const stageOpen = useRuntimeStore((state) => state.stageOpen)
+  const offThread = useRuntimeStore((state) => state.offThread)
   const setModal = useRuntimeStore((state) => state.setModal)
 
   return (
@@ -203,6 +204,20 @@ export function PresentTab() {
           <Radio className="size-3.5" />
           Go Live guide
         </button>
+      </Section>
+
+      <Section title="Performance" icon={<Cpu className="size-3.5" />}>
+        <Toggle
+          label="Off-thread compositing"
+          hint="Runs the compositor in a worker against an OffscreenCanvas; falls back automatically if it stalls."
+          checked={offThread}
+          onChange={(enabled) => engine.setOffThread(enabled)}
+          testId="offthread-toggle"
+        />
+        <p className="text-[10.5px] leading-relaxed text-ink-500">
+          Keeps the main thread free for React and the recorder. Recording and the Stage window still read the same
+          1080p canvas, so takes keep the frame-accurate clock.
+        </p>
       </Section>
     </div>
   )

@@ -56,7 +56,9 @@ test.describe('screen capture and stage output', () => {
     const stageFrame = () =>
       stage.evaluate(() => {
         const video = document.querySelector('video') as HTMLVideoElement | null
-        if (!video || !video.videoWidth || !(video.srcObject instanceof MediaStream)) return 0
+        // Cross-realm objects fail `instanceof` in the popup, so duck-type the stream.
+        const stream = video?.srcObject as MediaStream | null
+        if (!video || !video.videoWidth || !stream || typeof stream.getVideoTracks !== 'function') return 0
         const canvas = document.createElement('canvas')
         canvas.width = 64
         canvas.height = 36

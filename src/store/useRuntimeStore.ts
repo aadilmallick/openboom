@@ -45,6 +45,11 @@ type RuntimeState = {
   stageOpen: boolean
   fps: 30 | 60
   renderMode: 'raf' | 'worker'
+  offThread: boolean
+  cameraTrack: boolean
+  notesOpen: boolean
+  notesWindow: Window | null
+  reducedMotion: boolean
   storage: { usage: number; quota: number }
   timerRemaining: number
   timerRunning: boolean
@@ -72,6 +77,11 @@ type RuntimeState = {
   setStageOpen: (open: boolean) => void
   setFps: (fps: 30 | 60) => void
   setRenderMode: (mode: 'raf' | 'worker') => void
+  setOffThread: (enabled: boolean) => void
+  setCameraTrack: (enabled: boolean) => void
+  setNotesOpen: (open: boolean) => void
+  setNotesWindow: (win: Window | null) => void
+  setReducedMotion: (reduced: boolean) => void
   setStorage: (usage: number, quota: number) => void
   setTimerRemaining: (seconds: number) => void
   setTimerRunning: (running: boolean) => void
@@ -103,6 +113,11 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   stageOpen: false,
   fps: 30,
   renderMode: 'raf',
+  offThread: false,
+  cameraTrack: false,
+  notesOpen: false,
+  notesWindow: null,
+  reducedMotion: false,
   storage: { usage: 0, quota: 0 },
   timerRemaining: 300,
   timerRunning: false,
@@ -133,6 +148,11 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   setStageOpen: (stageOpen) => set({ stageOpen }),
   setFps: (fps) => set({ fps }),
   setRenderMode: (renderMode) => set({ renderMode }),
+  setOffThread: (offThread) => set({ offThread }),
+  setCameraTrack: (cameraTrack) => set({ cameraTrack }),
+  setNotesOpen: (notesOpen) => set({ notesOpen }),
+  setNotesWindow: (notesWindow) => set({ notesWindow }),
+  setReducedMotion: (reducedMotion) => set({ reducedMotion }),
   setStorage: (usage, quota) => set({ storage: { usage, quota } }),
   setTimerRemaining: (timerRemaining) => set({ timerRemaining }),
   setTimerRunning: (timerRunning) => set({ timerRunning }),

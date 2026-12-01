@@ -73,7 +73,7 @@ export async function selectLayout(page: Page, id: string): Promise<void> {
   await expect(page.getByTestId('stage')).toHaveAttribute('data-layout', id)
 }
 
-export async function openTab(page: Page, tab: 'video' | 'themes' | 'present' | 'react' | 'timer'): Promise<void> {
+export async function openTab(page: Page, tab: 'video' | 'themes' | 'present' | 'react' | 'timer' | 'cues'): Promise<void> {
   await page.getByTestId(`tab-${tab}`).click()
   await expect(page.locator(`[data-panel="${tab}"]`)).toBeVisible()
 }

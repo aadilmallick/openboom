@@ -86,6 +86,8 @@ export class Recorder {
   private inFlight = false
   paused = false
   readonly frameDuration: number
+  /** Called when a frame or an audio buffer cannot be written (disk full, encoder death). */
+  onWriteError: ((error: unknown) => void) | null = null
 
   constructor(fps = 30) {
     this.frameDuration = 1 / fps
@@ -136,7 +138,7 @@ export class Recorder {
     this.inFlight = true
     this.videoSource
       .add(timestampSeconds, this.frameDuration)
-      .catch(() => undefined)
+      .catch((error) => this.onWriteError?.(error))
       .finally(() => {
         this.inFlight = false
       })
@@ -144,7 +146,11 @@ export class Recorder {
 
   async pushAudio(buffer: AudioBuffer): Promise<void> {
     if (this.paused || !this.audioBufferSource) return
-    await this.audioBufferSource.add(buffer)
+    try {
+      await this.audioBufferSource.add(buffer)
+    } catch (error) {
+      this.onWriteError?.(error)
+    }
   }
 
   pause(): void {

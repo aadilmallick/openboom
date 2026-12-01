@@ -9,12 +9,18 @@ import {
   WebMOutputFormat,
 } from 'mediabunny'
 
+export type TrimOptions = {
+  /** Re-encodes to a 9:16 centre crop for social clips. */
+  vertical?: boolean
+  onProgress?: (progress: number) => void
+}
+
 export async function trimRecording(
   file: File,
   extension: 'mp4' | 'webm',
   start: number,
   end: number,
-  onProgress?: (progress: number) => void,
+  options: TrimOptions = {},
 ): Promise<Blob> {
   const safeStart = Math.max(0, Math.min(start, end - 0.05))
   const safeEnd = Math.max(safeStart + 0.05, end)
@@ -28,12 +34,15 @@ export async function trimRecording(
       input,
       output,
       trim: { start: safeStart, end: safeEnd },
+      ...(options.vertical
+        ? { video: { width: 1080, height: 1920, fit: 'cover' as const, frameRate: 30 } }
+        : {}),
     })
     if (!conversion.isValid) {
       const reasons = conversion.discardedTracks.map((track) => track.reason).join(', ')
       throw new Error(`This take cannot be trimmed (${reasons || 'unsupported tracks'})`)
     }
-    conversion.onProgress = (progress) => onProgress?.(progress)
+    conversion.onProgress = (progress) => options.onProgress?.(progress)
     await conversion.execute()
     if (!target.buffer) {
       throw new Error('The trimmed file came back empty')
