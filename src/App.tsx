@@ -8,6 +8,7 @@ import { Modals } from './components/Modals'
 import { RemoteLayer } from './components/remote/RemoteContent'
 import { RemoteProvider } from './components/remote/RemoteContext'
 import { Toasts } from './components/Toasts'
+import { UpdateToast } from './components/UpdateToast'
 import { engine } from './engine/StudioEngine'
 import { refreshLibrary } from './lib/library'
 import { useShortcuts } from './hooks/useShortcuts'
@@ -51,6 +52,7 @@ export default function App() {
         <Modals />
         <RemoteLayer />
         <Toasts />
+        <UpdateToast />
       </div>
     </RemoteProvider>
   )
