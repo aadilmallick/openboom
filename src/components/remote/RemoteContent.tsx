@@ -1,44 +1,29 @@
 import { useState } from 'react'
 import {
   Camera,
-  Columns2,
   Mic,
   MicOff,
-  Monitor,
   MonitorUp,
   Pause,
-  PictureInPicture2,
   Play,
   Plus,
-  Smartphone,
   Square,
-  SquareUser,
   Timer,
   Video,
   VideoOff,
   X,
   ZoomIn,
 } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { cn, formatDuration } from '../../lib/format'
+import { LAYOUT_ICONS } from '../../lib/layoutIcons'
 import { LAYOUTS } from '../../lib/options'
 import { REACTIONS } from '../../lib/reactions'
-import type { LayoutId } from '../../types/studio'
 import { engine } from '../../engine/StudioEngine'
 import { extendTimer, toggleTimer } from '../../hooks/useTimer'
 import { useRuntimeStore } from '../../store/useRuntimeStore'
 import { useStudioStore } from '../../store/useStudioStore'
 import { useRemote } from './RemoteContext'
-
-const LAYOUT_ICONS: Record<LayoutId, LucideIcon> = {
-  'camera-only': Camera,
-  pip: PictureInPicture2,
-  'side-by-side': Columns2,
-  'presenter-overlay': SquareUser,
-  'screen-only': Monitor,
-  'mobile-frame': Smartphone,
-}
 
 export function RemoteLayer() {
   const { remoteOpen, pipWindow, closeRemote } = useRemote()

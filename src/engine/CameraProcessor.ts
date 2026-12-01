@@ -8,8 +8,8 @@ const CDN_WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/w
 const CDN_MODEL =
   'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite'
 
-export const CAMERA_CANVAS_WIDTH = 1280
-export const CAMERA_CANVAS_HEIGHT = 720
+const CAMERA_CANVAS_WIDTH = 1280
+const CAMERA_CANVAS_HEIGHT = 720
 
 function hexToRgb01(hex: string): [number, number, number] {
   const clean = hex.replace('#', '')

@@ -11,6 +11,18 @@ export type AssetRecord = {
   createdAt: number
 }
 
+/** Written while a take is in flight so a crash or reload can recover it. */
+export type TakeSession = {
+  id: string
+  fileName: string
+  startedAt: number
+  elapsed: number
+  fps: number
+  extension: 'mp4' | 'webm'
+  mimeType: string
+  clips: number[]
+}
+
 interface OpenBoomDB extends DBSchema {
   assets: {
     key: number
@@ -22,13 +34,18 @@ interface OpenBoomDB extends DBSchema {
     value: RecordingMeta
     indexes: { 'by-created': number }
   }
+  sessions: {
+    key: string
+    value: TakeSession
+    indexes: { 'by-started': number }
+  }
 }
 
 let dbPromise: Promise<IDBPDatabase<OpenBoomDB>> | null = null
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<OpenBoomDB>('openboom', 1, {
+    dbPromise = openDB<OpenBoomDB>('openboom', 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('assets')) {
           const store = db.createObjectStore('assets', { keyPath: 'id', autoIncrement: true })
@@ -37,6 +54,10 @@ function getDb() {
         if (!db.objectStoreNames.contains('recordings')) {
           const store = db.createObjectStore('recordings', { keyPath: 'id' })
           store.createIndex('by-created', 'createdAt')
+        }
+        if (!db.objectStoreNames.contains('sessions')) {
+          const store = db.createObjectStore('sessions', { keyPath: 'id' })
+          store.createIndex('by-started', 'startedAt')
         }
       },
     })
@@ -79,4 +100,20 @@ export async function listRecordingMeta(): Promise<RecordingMeta[]> {
 export async function deleteRecordingMeta(id: string): Promise<void> {
   const db = await getDb()
   await db.delete('recordings', id)
+}
+
+export async function saveTakeSession(session: TakeSession): Promise<void> {
+  const db = await getDb()
+  await db.put('sessions', session)
+}
+
+export async function listTakeSessions(): Promise<TakeSession[]> {
+  const db = await getDb()
+  const all = await db.getAll('sessions')
+  return all.sort((a, b) => b.startedAt - a.startedAt)
+}
+
+export async function deleteTakeSession(id: string): Promise<void> {
+  const db = await getDb()
+  await db.delete('sessions', id)
 }

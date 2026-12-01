@@ -1,23 +1,23 @@
 import { clamp, easeOutCubic } from '../lib/format'
 import { PIP_SIZES } from '../lib/options'
-import type { Geometry, LayoutSettings, ThemeSettings, VideoSettings } from '../types/studio'
+import type { BackgroundMode, Geometry, LayoutSettings, RenderImage, ThemeSettings } from '../types/studio'
 import { OverlayRenderer, roundRect, type TimerView } from './OverlayRenderer'
 
-export const STAGE_WIDTH = 1920
-export const STAGE_HEIGHT = 1080
+const STAGE_WIDTH = 1920
+const STAGE_HEIGHT = 1080
 
 export type CompositorInput = {
   layout: LayoutSettings
-  video: VideoSettings
+  bgMode: BackgroundMode
   theme: ThemeSettings
   timer: TimerView
-  cameraCanvas: HTMLCanvasElement | null
-  cameraLive: boolean
+  /** Camera frame; null when the camera is off. */
+  camera: RenderImage | null
   cameraMessage: string
-  screenVideo: HTMLVideoElement | null
-  screenLive: boolean
-  wallpaper: HTMLImageElement | null
-  logo: HTMLImageElement | null
+  /** Shared-screen frame; null when nothing is being shared. */
+  screen: RenderImage | null
+  wallpaper: RenderImage | null
+  logo: RenderImage | null
   now: number
 }
 
@@ -28,6 +28,8 @@ type LayerPlan = {
   mobileDevice: Geometry | null
   pipRing: boolean
 }
+
+type Canvas2D = HTMLCanvasElement | OffscreenCanvas
 
 function geom(x: number, y: number, w: number, h: number, radius: number, alpha = 1): Geometry {
   return { x, y, w, h, radius, alpha }
@@ -58,8 +60,15 @@ class AnimatedGeom {
     this.start = -Infinity
   }
 
-  set(target: Geometry, now: number): void {
+  set(target: Geometry, now: number, instant = false): void {
     if (same(this.to, target)) return
+    if (instant) {
+      this.from = target
+      this.to = target
+      this.current = target
+      this.start = -Infinity
+      return
+    }
     this.from = this.valueOf(now)
     this.to = target
     this.start = now
@@ -106,7 +115,7 @@ class AnimatedScalar {
 }
 
 export class Compositor {
-  readonly canvas: HTMLCanvasElement
+  readonly canvas: Canvas2D
   readonly ctx: CanvasRenderingContext2D
   private overlays: OverlayRenderer
   private screenGeom: AnimatedGeom
@@ -114,12 +123,17 @@ export class Compositor {
   private deviceGeom: AnimatedGeom
   private zoom: AnimatedScalar
   private camOffAlpha: AnimatedScalar
+  /** Honors prefers-reduced-motion: layout changes cut instead of easing. */
+  reducedMotion = false
 
-  constructor(canvas?: HTMLCanvasElement) {
+  constructor(canvas?: Canvas2D) {
     this.canvas = canvas ?? document.createElement('canvas')
     this.canvas.width = STAGE_WIDTH
     this.canvas.height = STAGE_HEIGHT
-    const ctx = this.canvas.getContext('2d', { alpha: false, desynchronized: true })
+    const ctx = this.canvas.getContext('2d', {
+      alpha: false,
+      desynchronized: true,
+    } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null
     if (!ctx) throw new Error('Canvas 2D is unavailable')
     this.ctx = ctx
     this.overlays = new OverlayRenderer()
@@ -134,7 +148,7 @@ export class Compositor {
     return this.overlays
   }
 
-  private plan(layout: LayoutSettings, video: VideoSettings): LayerPlan {
+  private plan(layout: LayoutSettings, bgMode: BackgroundMode): LayerPlan {
     const pad = layout.screenPadding ? 64 : 0
     const inner = geom(pad, pad, STAGE_WIDTH - pad * 2, STAGE_HEIGHT - pad * 2, pad > 0 ? 28 : 0)
 
@@ -175,7 +189,7 @@ export class Compositor {
         }
       }
       case 'presenter-overlay': {
-        const cutout = video.bgMode === 'chroma'
+        const cutout = bgMode === 'chroma'
         return {
           screen: geom(0, 0, STAGE_WIDTH, STAGE_HEIGHT, 0),
           camera: cutout
@@ -220,19 +234,20 @@ export class Compositor {
 
   render(input: CompositorInput): void {
     const { ctx, now } = { ctx: this.ctx, now: input.now }
-    const plan = this.plan(input.layout, input.video)
+    const plan = this.plan(input.layout, input.bgMode)
+    const instant = this.reducedMotion
 
-    this.screenGeom.set(plan.screen ?? geom(0, 0, 0, 0, 0, 0), now)
-    this.cameraGeom.set(plan.camera, now)
-    if (plan.mobileDevice) this.deviceGeom.set(plan.mobileDevice, now)
-    this.camOffAlpha.set(input.layout.camOff ? 1 : 0, now, 320)
+    this.screenGeom.set(plan.screen ?? geom(0, 0, 0, 0, 0, 0), now, instant)
+    this.cameraGeom.set(plan.camera, now, instant)
+    if (plan.mobileDevice) this.deviceGeom.set(plan.mobileDevice, now, instant)
+    this.camOffAlpha.set(input.layout.camOff ? 1 : 0, now, instant ? 0.001 : 320)
 
     const screen = this.screenGeom.valueOf(now)
     const camera = this.cameraGeom.valueOf(now)
     const camOff = this.camOffAlpha.valueOf(now)
 
     const targetZoom = input.layout.magnify ? input.layout.zoomLevel : 1
-    this.zoom.set(targetZoom, now)
+    this.zoom.set(targetZoom, now, instant ? 0.001 : 380)
     const zoom = this.zoom.valueOf(now)
     const hasScreen = !!plan.screen
 
@@ -284,8 +299,8 @@ export class Compositor {
     ctx.scale(zoom, zoom)
     ctx.translate(-cx, -cy)
 
-    if (input.screenLive && input.screenVideo && input.screenVideo.videoWidth > 0) {
-      drawCover(ctx, input.screenVideo, rect)
+    if (input.screen && input.screen.width > 0) {
+      drawCover(ctx, input.screen, rect)
     } else {
       this.overlays.drawScreenPlaceholder(ctx, rect, input.theme.accent)
     }
@@ -326,26 +341,25 @@ export class Compositor {
     plan: LayerPlan,
     zoom: number,
   ): void {
-    const cameraCanvas = input.cameraCanvas
-    const live = input.cameraLive && cameraCanvas
+    const camera = input.camera
 
     if (plan.cutout) {
-      if (live && camOff < 0.99) {
+      if (camera && camOff < 0.99) {
         ctx.save()
         ctx.globalAlpha = 1 - camOff
         const target = rect
-        const sourceAspect = cameraCanvas.width / cameraCanvas.height
+        const sourceAspect = camera.width / camera.height
         const targetAspect = target.w / target.h
-        let sw = cameraCanvas.width
-        let sh = cameraCanvas.height
+        let sw = camera.width
+        let sh = camera.height
         if (sourceAspect > targetAspect) {
-          sw = cameraCanvas.height * targetAspect
+          sw = camera.height * targetAspect
         } else {
-          sh = cameraCanvas.width / targetAspect
+          sh = camera.width / targetAspect
         }
-        const sx = (cameraCanvas.width - sw) / 2
-        const sy = (cameraCanvas.height - sh) / 2
-        ctx.drawImage(cameraCanvas, sx, sy, sw, sh, target.x, target.y, target.w, target.h)
+        const sx = (camera.width - sw) / 2
+        const sy = (camera.height - sh) / 2
+        ctx.drawImage(camera.source, sx, sy, sw, sh, target.x, target.y, target.w, target.h)
         ctx.restore()
       }
       if (camOff > 0.01) {
@@ -377,7 +391,7 @@ export class Compositor {
     ctx.save()
     roundRect(ctx, rect.x, rect.y, rect.w, rect.h, rect.radius)
     ctx.clip()
-    if (live) {
+    if (camera) {
       ctx.save()
       if (zoom > 1.01) {
         const cx = rect.x + rect.w / 2
@@ -386,7 +400,7 @@ export class Compositor {
         ctx.scale(zoom, zoom)
         ctx.translate(-cx, -cy)
       }
-      drawCover(ctx, cameraCanvas, rect)
+      drawCover(ctx, camera, rect)
       ctx.restore()
     } else {
       this.drawCameraIdle(ctx, rect, input.cameraMessage)
@@ -495,26 +509,16 @@ export class Compositor {
   }
 }
 
-export function drawCover(
+function drawCover(
   ctx: CanvasRenderingContext2D,
-  source: CanvasImageSource & { width?: number; height?: number },
+  image: RenderImage,
   rect: { x: number; y: number; w: number; h: number },
 ): void {
-  const sourceWidth =
-    'videoWidth' in source
-      ? (source as HTMLVideoElement).videoWidth
-      : 'naturalWidth' in source
-        ? (source as HTMLImageElement).naturalWidth
-        : (source.width ?? 1)
-  const sourceHeight =
-    'videoHeight' in source
-      ? (source as HTMLVideoElement).videoHeight
-      : 'naturalHeight' in source
-        ? (source as HTMLImageElement).naturalHeight
-        : (source.height ?? 1)
+  const sourceWidth = image.width
+  const sourceHeight = image.height
   if (!sourceWidth || !sourceHeight) return
   const scale = Math.max(rect.w / sourceWidth, rect.h / sourceHeight)
   const dw = sourceWidth * scale
   const dh = sourceHeight * scale
-  ctx.drawImage(source, rect.x + (rect.w - dw) / 2, rect.y + (rect.h - dh) / 2, dw, dh)
+  ctx.drawImage(image.source, rect.x + (rect.w - dw) / 2, rect.y + (rect.h - dh) / 2, dw, dh)
 }

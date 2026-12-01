@@ -44,12 +44,6 @@ export function RemoteProvider({ children }: { children: ReactNode }) {
     if (!remoteOpen && pipWindow) close()
   }, [remoteOpen, pipWindow, close])
 
-  useEffect(() => {
-    if (remoteOpen && supported && !pipWindow) {
-      // The floating window was closed by the user; fall back to the in-app dock.
-    }
-  }, [remoteOpen, supported, pipWindow])
-
   return (
     <RemoteContext.Provider value={{ supported, pipWindow, remoteOpen, openRemote, closeRemote }}>
       {children}

@@ -1,24 +1,37 @@
 import { estimateStorage, createRecordingWritable, getRecordingFile, persistStorage } from '../storage/opfs'
 import { ensureImage } from '../storage/assets'
-import { saveRecordingMeta } from '../storage/localDb'
+import { deleteTakeSession, saveRecordingMeta, saveTakeSession, type TakeSession } from '../storage/localDb'
 import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
 import { VIRTUAL_BACKGROUNDS } from '../lib/options'
 import { reactionById } from '../lib/reactions'
+import { freeDiskBytes } from '../lib/recovery'
 import { uid } from '../lib/format'
+import type { RenderImage } from '../types/studio'
 import { AudioMixer } from './AudioMixer'
 import { AudioPump } from './audioPump'
 import { BackgroundSegmenter, CameraProcessor } from './CameraProcessor'
 import { Compositor, type CompositorInput } from './Compositor'
-import { Recorder, detectRecorderCaps, type RecorderCaps } from './Recorder'
+import { VirtualCamera } from './VirtualCamera'
+import type { Recorder, RecorderCaps } from './Recorder'
 
-const SCREEN_VIDEO_ID = 'openboom-screen-source'
+const MIN_FREE_BYTES = 64 * 1024 * 1024
+const WARN_FREE_BYTES = 250 * 1024 * 1024
+const STALL_MS = 1500
+
+type WorkerMessage =
+  | { type: 'ready' }
+  | { type: 'dropped' }
+  | { type: 'frame'; bitmap: ImageBitmap; now: number }
+  | { type: 'error'; message: string }
 
 export class StudioEngine {
   readonly compositor: Compositor
+  readonly stageCanvas: HTMLCanvasElement
   readonly camera: CameraProcessor
   readonly audio: AudioMixer
   readonly segmenter: BackgroundSegmenter
+  readonly virtualCamera: VirtualCamera
 
   private screenVideo: HTMLVideoElement | null = null
   private screenStream: MediaStream | null = null
@@ -26,12 +39,20 @@ export class StudioEngine {
   private audioPump: AudioPump | null = null
   private rafId: number | null = null
   private worker: Worker | null = null
+  private composerWorker: Worker | null = null
   private lastFrame = 0
   private recordClock = 0
   private recordFileName = ''
   private recordStartedAt = 0
   private lastElapsedPush = 0
   private lastLevelPush = 0
+  private lastCheckpoint = 0
+  private lastWorkerFrameAt = 0
+  private workerFrames = 0
+  private workerLogoId: number | null | undefined
+  private workerWallpaperId: number | null | undefined
+  private writeFailures = 0
+  private session: TakeSession | null = null
   private mountedContainer: HTMLElement | null = null
   private logoImage: HTMLImageElement | null = null
   private wallpaperImage: HTMLImageElement | null = null
@@ -43,19 +64,20 @@ export class StudioEngine {
   private stageWatcher: number | null = null
   private disposed = false
   caps: RecorderCaps | null = null
-  lastError: string | null = null
 
   constructor() {
-    this.compositor = new Compositor()
+    this.stageCanvas = document.createElement('canvas')
+    this.compositor = new Compositor(this.stageCanvas)
     this.camera = new CameraProcessor()
     this.audio = new AudioMixer()
     this.segmenter = new BackgroundSegmenter()
-    this.compositor.canvas.className = 'h-full w-full rounded-[18px] bg-ink-950 object-contain'
-    this.compositor.canvas.setAttribute('data-testid', 'stage-canvas')
-    this.compositor.canvas.setAttribute('aria-label', 'Live studio preview')
+    this.virtualCamera = new VirtualCamera()
+    this.stageCanvas.className = 'h-full w-full rounded-[18px] bg-ink-950 object-contain'
+    this.stageCanvas.setAttribute('data-testid', 'stage-canvas')
+    this.stageCanvas.setAttribute('aria-label', 'Live studio preview')
 
     this.screenVideo = document.createElement('video')
-    this.screenVideo.id = SCREEN_VIDEO_ID
+    this.screenVideo.id = 'openboom-screen-source'
     this.screenVideo.autoplay = true
     this.screenVideo.muted = true
     this.screenVideo.playsInline = true
@@ -74,13 +96,13 @@ export class StudioEngine {
     if (this.mountedContainer === container) return
     this.unmount()
     this.mountedContainer = container
-    container.appendChild(this.compositor.canvas)
+    container.appendChild(this.stageCanvas)
     this.startLoop()
   }
 
   unmount(): void {
-    if (this.mountedContainer && this.compositor.canvas.parentElement === this.mountedContainer) {
-      this.mountedContainer.removeChild(this.compositor.canvas)
+    if (this.mountedContainer && this.stageCanvas.parentElement === this.mountedContainer) {
+      this.mountedContainer.removeChild(this.stageCanvas)
     }
     this.mountedContainer = null
   }
@@ -109,6 +131,7 @@ export class StudioEngine {
   private startWorker(): void {
     if (this.worker) return
     const fps = useRuntimeStore.getState().fps
+    this.workerFps = fps
     const worker = new Worker(new URL('../workers/renderClock.worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = (event: MessageEvent<{ type: string }>) => {
       if (event.data.type === 'tick') this.frame(performance.now())
@@ -132,27 +155,21 @@ export class StudioEngine {
     const runtime = useRuntimeStore.getState()
     const wantsFixedClock = runtime.recording !== 'idle' || runtime.stageOpen
     if (wantsFixedClock) {
-      if (!this.worker) {
-        this.startWorker()
-      } else if (runtime.fps !== this.workerFps) {
+      if (!this.worker || this.workerFps !== runtime.fps) {
         this.stopWorker()
         this.startWorker()
       }
-    } else if (this.worker) {
-      this.stopWorker()
-      this.startRaf()
+      return
     }
-    if (!wantsFixedClock && this.rafId === null) this.startRaf()
+    if (this.worker) this.stopWorker()
+    if (this.rafId === null) this.startRaf()
   }
 
   private workerFps = 30
 
   setFps(fps: 30 | 60): void {
     useRuntimeStore.getState().setFps(fps)
-    if (this.worker) {
-      this.stopWorker()
-      this.startWorker()
-    }
+    this.syncLoop()
   }
 
   private startingCamera = false
@@ -171,7 +188,6 @@ export class StudioEngine {
       const message = describeMediaError(error, 'camera')
       const denied = error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')
       runtime.setCamera(denied ? 'denied' : 'error', message)
-      this.lastError = message
       this.startingCamera = false
       return
     }
@@ -192,7 +208,7 @@ export class StudioEngine {
   async startScreen(): Promise<void> {
     const runtime = useRuntimeStore.getState()
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      runtime.setScreen('error', 'Screen capture is not supported in this browser')
+      runtime.setScreen('error')
       runtime.toast('Screen capture is unavailable here', 'error')
       return
     }
@@ -216,7 +232,7 @@ export class StudioEngine {
       if (denied) {
         runtime.setScreen('idle')
       } else {
-        runtime.setScreen('error', describeMediaError(error, 'screen'))
+        runtime.setScreen('error')
         runtime.toast(describeMediaError(error, 'screen'), 'error')
       }
     }
@@ -289,13 +305,10 @@ export class StudioEngine {
 
   private frame(now: number): void {
     if (this.disposed) return
+    // Cheap and idempotent: keeps the frame clock in step with recording, the
+    // stage window and frame-rate changes without duplicating that policy.
+    this.syncLoop()
     const runtime = useRuntimeStore.getState()
-    this.workerFps = runtime.fps
-    if (runtime.recording !== 'idle' || runtime.stageOpen) {
-      if (!this.worker) this.syncLoop()
-    } else if (this.worker) {
-      this.syncLoop()
-    }
 
     const dt = this.lastFrame === 0 ? 1 / 30 : Math.min(0.3, (now - this.lastFrame) / 1000)
     this.lastFrame = now
@@ -310,9 +323,10 @@ export class StudioEngine {
 
     this.ensureThemeImages(theme.logoAssetId, theme.backdropAssetId)
 
+    const screenLive = runtime.screen === 'live' && !!this.screenVideo?.videoWidth
     const input: CompositorInput = {
       layout,
-      video,
+      bgMode: video.bgMode,
       theme,
       timer: {
         mode: timer.mode,
@@ -322,17 +336,33 @@ export class StudioEngine {
         running: runtime.timerRunning,
         total: timer.durationSec,
       },
-      cameraCanvas: this.camera.canvas,
-      cameraLive: this.camera.live,
+      camera: this.camera.live
+        ? { source: this.camera.canvas, width: this.camera.canvas.width, height: this.camera.canvas.height }
+        : null,
       cameraMessage: this.cameraMessage(runtime.camera),
-      screenVideo: this.screenVideo,
-      screenLive: runtime.screen === 'live' && !!this.screenVideo?.videoWidth,
-      wallpaper: this.wallpaperImage,
-      logo: this.logoImage,
+      screen:
+        screenLive && this.screenVideo
+          ? { source: this.screenVideo, width: this.screenVideo.videoWidth, height: this.screenVideo.videoHeight }
+          : null,
+      wallpaper: imageSource(this.wallpaperImage),
+      logo: imageSource(this.logoImage),
       now,
     }
 
-    this.compositor.render(input)
+    this.compositor.reducedMotion = runtime.reducedMotion
+    if (this.composerWorker) {
+      this.syncWorkerAssets()
+      this.postFrameToWorker(input, now)
+      if (this.workerFrames > 0 && now - this.lastWorkerFrameAt > STALL_MS) {
+        this.failOffThread('Off-thread compositing stalled — back on the main thread')
+      }
+    } else {
+      this.compositor.render(input)
+    }
+
+    if (this.virtualCamera.active) {
+      this.virtualCamera.push(this.stageCanvas, now, dt * 1000)
+    }
 
     if (this.rec && runtime.recording === 'recording') {
       this.recordClock += dt
@@ -341,6 +371,7 @@ export class StudioEngine {
         this.lastElapsedPush = now
         runtime.setRecordElapsed(this.recordClock)
       }
+      this.checkpoint()
     }
 
     if (now - this.lastLevelPush > 120) {
@@ -459,34 +490,168 @@ export class StudioEngine {
     }
   }
 
-  async detectCaps(): Promise<RecorderCaps | null> {
+  // ---------------------------------------------------------------- off-thread
+
+  setOffThread(enabled: boolean): void {
+    const runtime = useRuntimeStore.getState()
+    if (!enabled) {
+      this.stopComposerWorker()
+      runtime.setOffThread(false)
+      return
+    }
+    if (!this.startComposerWorker()) {
+      runtime.setOffThread(false)
+      runtime.toast('Off-thread compositing is unavailable in this browser', 'error')
+      return
+    }
+    runtime.setOffThread(true)
+    runtime.toast('Compositing moved off the main thread', 'success')
+  }
+
+  private startComposerWorker(): boolean {
+    if (this.composerWorker) return true
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return false
     try {
-      this.caps = await detectRecorderCaps()
-      return this.caps
-    } catch (error) {
-      this.caps = null
-      this.lastError = error instanceof Error ? error.message : 'Video encoding unavailable'
-      return null
+      const worker = new Worker(new URL('../workers/compositor.worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = (event: MessageEvent<WorkerMessage>) => this.onWorkerMessage(event.data)
+      worker.onerror = () => this.failOffThread('Off-thread compositing failed — back on the main thread')
+      worker.postMessage({ type: 'init' })
+      this.composerWorker = worker
+      this.lastWorkerFrameAt = performance.now()
+      this.workerFrames = 0
+      this.workerLogoId = undefined
+      this.workerWallpaperId = undefined
+      return true
+    } catch {
+      return false
     }
   }
+
+  private stopComposerWorker(): void {
+    if (!this.composerWorker) return
+    this.composerWorker.terminate()
+    this.composerWorker = null
+    this.workerFrames = 0
+    this.workerLogoId = undefined
+    this.workerWallpaperId = undefined
+  }
+
+  private failOffThread(message: string): void {
+    this.stopComposerWorker()
+    const runtime = useRuntimeStore.getState()
+    runtime.setOffThread(false)
+    runtime.toast(message, 'error')
+  }
+
+  private onWorkerMessage(message: WorkerMessage): void {
+    if (message.type === 'frame') {
+      try {
+        this.compositor.ctx.drawImage(message.bitmap, 0, 0)
+      } finally {
+        message.bitmap.close()
+      }
+      this.workerFrames += 1
+      this.lastWorkerFrameAt = performance.now()
+      return
+    }
+    if (message.type === 'error') this.failOffThread(message.message)
+  }
+
+  private syncWorkerAssets(): void {
+    const worker = this.composerWorker
+    if (!worker) return
+    const theme = useStudioStore.getState().theme
+
+    if (theme.logoAssetId !== this.workerLogoId) {
+      this.workerLogoId = theme.logoAssetId
+      const image = this.logoImage
+      if (!image) worker.postMessage({ type: 'logo', image: null })
+      else void this.sendBitmap(worker, 'logo', image)
+    }
+    if (theme.backdropAssetId !== this.workerWallpaperId) {
+      this.workerWallpaperId = theme.backdropAssetId
+      const image = this.wallpaperImage
+      if (!image) worker.postMessage({ type: 'wallpaper', image: null })
+      else void this.sendBitmap(worker, 'wallpaper', image)
+    }
+  }
+
+  private async sendBitmap(worker: Worker, type: 'logo' | 'wallpaper', image: HTMLImageElement): Promise<void> {
+    try {
+      const bitmap = await createImageBitmap(image)
+      worker.postMessage({ type, image: bitmap }, [bitmap])
+    } catch {
+      /* the image will simply stay absent in the worker */
+    }
+  }
+
+  private postFrameToWorker(input: CompositorInput, now: number): void {
+    const worker = this.composerWorker
+    if (!worker) return
+    const transfer: Transferable[] = []
+    let camera: VideoFrame | null = null
+    let screen: VideoFrame | null = null
+    try {
+      if (input.camera) {
+        camera = new VideoFrame(this.camera.canvas, { timestamp: Math.round(now * 1000) })
+        transfer.push(camera)
+      }
+      if (input.screen && this.screenVideo?.videoWidth) {
+        screen = new VideoFrame(this.screenVideo, { timestamp: Math.round(now * 1000) })
+        transfer.push(screen)
+      }
+    } catch (error) {
+      camera?.close()
+      screen?.close()
+      this.failOffThread(error instanceof Error ? error.message : 'Could not hand frames to the worker')
+      return
+    }
+    worker.postMessage(
+      {
+        type: 'draw',
+        now,
+        layout: input.layout,
+        theme: input.theme,
+        timer: input.timer,
+        bgMode: input.bgMode,
+        reducedMotion: useRuntimeStore.getState().reducedMotion,
+        cameraMessage: input.cameraMessage,
+        camera,
+        screen,
+      },
+      transfer,
+    )
+  }
+
+  // ------------------------------------------------------------------ captures
 
   async record(): Promise<void> {
     const runtime = useRuntimeStore.getState()
     if (runtime.recording !== 'idle') return
     runtime.setRecording('starting')
     try {
-      const caps = this.caps ?? (await detectRecorderCaps())
+      const free = await freeDiskBytes()
+      if (free < MIN_FREE_BYTES) {
+        useRuntimeStore.getState().setRecording('idle')
+        useRuntimeStore.getState().toast('Not enough free space for a take — clear some recordings first', 'error')
+        return
+      }
+      if (free < WARN_FREE_BYTES) {
+        useRuntimeStore.getState().toast('Low disk space — this take may be cut short', 'info')
+      }
+
+      // mediabunny is ~400 KB of muxing code; only pull it in for a take.
+      const { detectRecorderCaps, Recorder } = await import('./Recorder')
+      const caps = await detectRecorderCaps()
       this.caps = caps
       await persistStorage()
-      if (!this.audio.mixedTrack && runtime.mic !== 'live') {
-        // Recording narration is optional; the take simply has no audio track.
-      }
       const fileName = `take-${Date.now()}.${caps.extension}`
       const { writable } = await createRecordingWritable(fileName)
       const audioTrack = this.audio.mixedTrack
       const rec = new Recorder(runtime.fps)
+      rec.onWriteError = () => this.handleWriteError()
       await rec.start({
-        canvas: this.compositor.canvas,
+        canvas: this.stageCanvas,
         writable,
         caps,
         audioTrack,
@@ -505,6 +670,21 @@ export class StudioEngine {
       this.recordFileName = fileName
       this.recordClock = 0
       this.recordStartedAt = Date.now()
+      this.writeFailures = 0
+      // Journal the take so a crash or reload can still recover the footage.
+      const session: TakeSession = {
+        id: uid('session'),
+        fileName,
+        startedAt: this.recordStartedAt,
+        elapsed: 0,
+        fps: runtime.fps,
+        extension: caps.extension,
+        mimeType: caps.mimeType,
+        clips: [],
+      }
+      this.session = session
+      this.lastCheckpoint = performance.now()
+      await saveTakeSession(session)
       runtime.clearClips()
       runtime.setRecordElapsed(0)
       runtime.setRecording('recording')
@@ -517,6 +697,31 @@ export class StudioEngine {
     }
   }
 
+  private handleWriteError(): void {
+    this.writeFailures += 1
+    const runtime = useRuntimeStore.getState()
+    if (this.writeFailures === 1) runtime.toast('The take is struggling to write to disk', 'error')
+    if (this.writeFailures > 12 && runtime.recording === 'recording') {
+      runtime.toast('Disk is full — saving what we have', 'error')
+      void this.stopRecording()
+    }
+  }
+
+  private checkpoint(force = false): void {
+    const session = this.session
+    if (!session) return
+    const now = performance.now()
+    if (!force && now - this.lastCheckpoint < 1000) return
+    this.lastCheckpoint = now
+    const next: TakeSession = {
+      ...session,
+      elapsed: this.recordClock,
+      clips: [...useRuntimeStore.getState().clips],
+    }
+    this.session = next
+    void saveTakeSession(next)
+  }
+
   pauseRecording(): void {
     const runtime = useRuntimeStore.getState()
     if (runtime.recording !== 'recording' || !this.rec) return
@@ -524,7 +729,8 @@ export class StudioEngine {
     this.audioPump?.pause()
     runtime.addClip(this.recordClock)
     runtime.setRecording('paused')
-    runtime.toast(`Clip ${runtime.clips.length + 1} started`, 'info')
+    this.checkpoint(true)
+    runtime.toast(`Clip ${useRuntimeStore.getState().clips.length + 1} started`, 'info')
   }
 
   resumeRecording(): void {
@@ -533,6 +739,7 @@ export class StudioEngine {
     this.rec.resume()
     this.audioPump?.resume()
     runtime.setRecording('recording')
+    this.checkpoint(true)
   }
 
   async stopRecording(): Promise<void> {
@@ -543,6 +750,7 @@ export class StudioEngine {
     const fileName = this.recordFileName
     const clips = [...runtime.clips]
     const startedAt = this.recordStartedAt
+    const session = this.session
     try {
       await this.audioPump?.stop()
       this.audioPump = null
@@ -566,8 +774,9 @@ export class StudioEngine {
         videoCodec: this.caps?.label ?? 'H.264',
       }
       await saveRecordingMeta(meta)
+      if (session) await deleteTakeSession(session.id)
+      this.session = null
       runtime.upsertRecording(meta)
-      runtime.setActiveRecording(meta.id)
       runtime.setRecording('idle')
       runtime.setRecordElapsed(0)
       runtime.clearClips()
@@ -578,7 +787,9 @@ export class StudioEngine {
       this.syncLoop()
     } catch (error) {
       this.rec = null
+      // Keep the journal: the partial file is still on disk for recovery.
       runtime.setRecording('idle')
+      runtime.setRecordElapsed(0)
       runtime.toast(error instanceof Error ? error.message : 'Recording could not be saved', 'error')
       this.syncLoop()
     }
@@ -593,7 +804,7 @@ export class StudioEngine {
     ctx.fillStyle = '#0b0d11'
     ctx.fillRect(0, 0, 480, 270)
     try {
-      ctx.drawImage(this.compositor.canvas, 0, 0, 480, 270)
+      ctx.drawImage(this.stageCanvas, 0, 0, 480, 270)
     } catch {
       /* thumbnail is best-effort */
     }
@@ -604,6 +815,10 @@ export class StudioEngine {
     const def = reactionById(id)
     if (!def) return
     const now = performance.now()
+    if (this.composerWorker) {
+      this.composerWorker.postMessage({ type: 'effect', id: def.id, now })
+      return
+    }
     if (def.kind === 'effect') {
       if (id === 'confetti') this.compositor.overlayEngine.triggerConfetti(now)
       if (id === 'spotlight') this.compositor.overlayEngine.triggerSpotlight(now)
@@ -619,19 +834,30 @@ export class StudioEngine {
       useRuntimeStore.getState().toast('That sticker could not be loaded', 'error')
       return
     }
-    this.compositor.overlayEngine.triggerSticker(image, performance.now())
+    const now = performance.now()
+    if (this.composerWorker) {
+      try {
+        const bitmap = await createImageBitmap(image)
+        this.composerWorker.postMessage({ type: 'sticker', image: bitmap, now }, [bitmap])
+      } catch {
+        /* sticker simply does not appear in worker mode */
+      }
+      return
+    }
+    this.compositor.overlayEngine.triggerSticker(
+      { source: image, width: image.naturalWidth, height: image.naturalHeight },
+      now,
+    )
   }
+
+  // --------------------------------------------------------------- stage + cam
 
   openStage(): void {
     if (this.stageWindow && !this.stageWindow.closed) {
       this.stageWindow.focus()
       return
     }
-    const win = window.open(
-      '',
-      'openboom-stage',
-      'width=1280,height=720,menubar=no,toolbar=no,location=no,status=no',
-    )
+    const win = window.open('', 'openboom-stage', 'width=1280,height=720,menubar=no,toolbar=no,location=no,status=no')
     if (!win) {
       useRuntimeStore.getState().toast('Popup blocked — allow popups to open the Stage window', 'error')
       return
@@ -664,8 +890,7 @@ export class StudioEngine {
       badge.style.opacity = '0'
     }, 6000)
 
-    const stream = this.compositor.canvas.captureStream(useRuntimeStore.getState().fps)
-    video.srcObject = stream
+    video.srcObject = this.stageStream()
     void video.play().catch(() => undefined)
     this.stageWindow = win
     useRuntimeStore.getState().setStageOpen(true)
@@ -673,6 +898,12 @@ export class StudioEngine {
     this.beginStageWatch()
 
     win.addEventListener('beforeunload', () => this.finishStage())
+  }
+
+  /** Prefers the generated track: real timestamps, and reusable by WebRTC senders. */
+  private stageStream(): MediaStream {
+    if (this.virtualCamera.start() && this.virtualCamera.mediaStream) return this.virtualCamera.mediaStream
+    return this.stageCanvas.captureStream(useRuntimeStore.getState().fps)
   }
 
   private beginStageWatch(): void {
@@ -688,16 +919,65 @@ export class StudioEngine {
       this.stageWatcher = null
     }
     this.stageWindow = null
-    if (useRuntimeStore.getState().stageOpen) {
-      useRuntimeStore.getState().setStageOpen(false)
+    const runtime = useRuntimeStore.getState()
+    if (runtime.stageOpen) {
+      runtime.setStageOpen(false)
       this.syncLoop()
     }
+    if (!runtime.cameraTrack) this.virtualCamera.stop()
   }
 
   closeStage(): void {
     const win = this.stageWindow
     this.finishStage()
     win?.close()
+  }
+
+  static cameraTrackSupported(): boolean {
+    return VirtualCamera.supported()
+  }
+
+  setCameraTrack(enabled: boolean): void {
+    const runtime = useRuntimeStore.getState()
+    if (!enabled) {
+      runtime.setCameraTrack(false)
+      if (!runtime.stageOpen) this.virtualCamera.stop()
+      runtime.toast('OpenBoom Camera stopped', 'info')
+      return
+    }
+    if (!this.virtualCamera.start()) {
+      runtime.toast('This Chrome build cannot generate a video track', 'error')
+      return
+    }
+    runtime.setCameraTrack(true)
+    runtime.toast('OpenBoom Camera is live — 1080p track ready', 'success')
+  }
+
+  get cameraTrack(): MediaStreamTrack | null {
+    return this.virtualCamera.track
+  }
+
+  /** Opens a confidence monitor fed by the generated track (proves it is a real stream). */
+  openCameraPreview(): void {
+    if (!useRuntimeStore.getState().cameraTrack) this.setCameraTrack(true)
+    const stream = this.virtualCamera.mediaStream
+    if (!stream) return
+    const win = window.open('', 'openboom-camera-preview', 'width=960,height=540')
+    if (!win) {
+      useRuntimeStore.getState().toast('Popup blocked — allow popups to preview the camera track', 'error')
+      return
+    }
+    win.document.title = 'OpenBoom Camera'
+    win.document.body.style.cssText = 'margin:0;background:#05060a;display:grid;place-items:center;height:100vh'
+    const video = win.document.createElement('video')
+    video.autoplay = true
+    video.muted = true
+    video.playsInline = true
+    video.setAttribute('data-testid', 'camera-preview-video')
+    video.style.cssText = 'width:100%;height:100%;object-fit:contain'
+    video.srcObject = stream
+    win.document.body.appendChild(video)
+    void video.play().catch(() => undefined)
   }
 
   refreshStorage(): void {
@@ -710,11 +990,14 @@ export class StudioEngine {
     this.disposed = true
     this.stopRaf()
     this.stopWorker()
+    this.stopComposerWorker()
     void this.audioPump?.stop()
     this.audioPump = null
     void this.rec?.cancel()
     this.rec = null
+    this.checkpoint(true)
     this.detachScreenStream()
+    this.virtualCamera.stop()
     this.camera.dispose()
     this.segmenter.close()
     this.audio.dispose()
@@ -723,6 +1006,11 @@ export class StudioEngine {
     this.screenVideo?.remove()
     this.unmount()
   }
+}
+
+function imageSource(image: HTMLImageElement | null): RenderImage | null {
+  if (!image || !image.naturalWidth) return null
+  return { source: image, width: image.naturalWidth, height: image.naturalHeight }
 }
 
 function describeMediaError(error: unknown, kind: 'camera' | 'microphone' | 'screen'): string {
@@ -749,7 +1037,3 @@ function capitalize(value: string): string {
 }
 
 export const engine = new StudioEngine()
-
-export function AudioPumpSupported(): boolean {
-  return AudioPump.supported()
-}

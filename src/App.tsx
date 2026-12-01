@@ -4,12 +4,15 @@ import { CanvasStage } from './components/CanvasStage'
 import { BottomDock } from './components/BottomDock'
 import { StatusBar } from './components/StatusBar'
 import { InspectorPanel } from './components/InspectorPanel'
-import { recordingsModals } from './components/Modals'
+import { Modals } from './components/Modals'
+import { NotesLayer } from './components/NotesLayer'
 import { RemoteLayer } from './components/remote/RemoteContent'
 import { RemoteProvider } from './components/remote/RemoteContext'
 import { Toasts } from './components/Toasts'
+import { UpdateToast } from './components/UpdateToast'
 import { engine } from './engine/StudioEngine'
 import { refreshLibrary } from './lib/library'
+import { recoverUnfinishedTakes } from './lib/recovery'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useTimerTicker } from './hooks/useTimer'
 import { useRuntimeStore } from './store/useRuntimeStore'
@@ -26,6 +29,8 @@ export default function App() {
       await engine.startCamera()
       engine.refreshStorage()
       await refreshLibrary()
+      // A take that died with the tab is still on disk — promote it.
+      await recoverUnfinishedTakes()
       const studio = useStudioStore.getState()
       const runtime = useRuntimeStore.getState()
       if (!runtime.timerRunning) runtime.setTimerRemaining(studio.timer.durationSec)
@@ -37,12 +42,11 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const unsubscribe = useRuntimeStore.subscribe((state, previous) => {
-      if (state.recording !== previous.recording || state.stageOpen !== previous.stageOpen) {
-        engine.syncLoop()
-      }
-    })
-    return unsubscribe
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => useRuntimeStore.getState().setReducedMotion(query.matches)
+    sync()
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
   }, [])
 
   return (
@@ -57,9 +61,11 @@ export default function App() {
           </section>
           <InspectorPanel />
         </main>
-        {recordingsModals()}
+        <Modals />
         <RemoteLayer />
+        <NotesLayer />
         <Toasts />
+        <UpdateToast />
       </div>
     </RemoteProvider>
   )

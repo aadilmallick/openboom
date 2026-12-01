@@ -19,7 +19,7 @@ export type ThemePresetId = 'glass' | 'broadcast' | 'pill' | 'editorial'
 export type FontPairId = 'inter' | 'grotesk' | 'serif' | 'mono'
 export type TimerMode = 'countdown' | 'stopwatch'
 export type TimerPosition = 'pill' | 'fullscreen'
-export type TabId = 'video' | 'themes' | 'present' | 'react' | 'timer'
+export type TabId = 'video' | 'themes' | 'present' | 'react' | 'timer' | 'cues'
 
 export type ThemeSettings = {
   preset: ThemePresetId
@@ -91,11 +91,22 @@ export type Geometry = { x: number; y: number; w: number; h: number; radius: num
 
 export type AssetKind = 'logo' | 'background' | 'sticker'
 
-export type StickerAsset = {
-  id: number
-  kind: AssetKind
-  name: string
-  type: string
-  createdAt: number
-  url: string
+/** Anything drawable by Canvas2D with known intrinsic dimensions (DOM image, bitmap or frame). */
+export type RenderImage = { source: CanvasImageSource; width: number; height: number }
+
+export type CueTimerAction = 'none' | 'start' | 'pause' | 'reset'
+
+/** One beat of a run of show: a layout, a framing, and an optional timer action. */
+export type Cue = {
+  id: string
+  label: string
+  notes: string
+  layout: LayoutId
+  magnify: boolean
+  zoomLevel: number
+  zoomX: number
+  zoomY: number
+  camOff: boolean
+  timer: CueTimerAction
+  timerSeconds: number
 }
