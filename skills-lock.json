@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "skills": {
+    "context7": {
+      "source": "netresearch/context7-skill",
+      "commit": "c965a2ff5fd7d652998382ada61bdca5def65a75",
+      "sourceType": "github",
+      "skillPath": "skills/context7/SKILL.md",
+      "computedHash": "4d6ba3af908340f01c9e66853655571629fefc0d5b9a4e01b697c38f5391523b"
+    },
+    "modern-web-guidance": {
+      "source": "GoogleChrome/modern-web-guidance",
+      "commit": "9eb7c2884b645e85d6da1731fcaa96f5146f01a6",
+      "sourceType": "github",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "computedHash": "3bbe99737af239ef4acf33763f7cdf2c9695a0f9a46d07597908a264708d7002"
+    }
+  }
+}
