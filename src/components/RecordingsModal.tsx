@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, Film, HardDrive, Play, Scissors, Trash2, X } from 'lucide-react'
-import { formatBytes, formatDate, formatDuration } from '../lib/format'
+import { exportName, formatBytes, formatDate, formatDuration } from '../lib/format'
 import { refreshLibrary, removeRecording } from '../lib/library'
 import { getRecordingFile } from '../storage/opfs'
-import { saveBlob } from '../engine/Trimmer'
 import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 import { EmptyState } from './ui'
 
@@ -35,7 +34,8 @@ export function RecordingsModal() {
     try {
       const file = await getRecordingFile(meta.fileName)
       if (!file) throw new Error('That file is missing from local storage')
-      const outcome = await saveBlob(file, `${meta.title.replace(/[^\w-]+/g, '-').toLowerCase()}.${meta.extension}`)
+      const { saveBlob } = await import('../engine/Trimmer')
+      const outcome = await saveBlob(file, exportName(meta.title, meta.extension))
       if (outcome !== 'canceled') toast('Saved to disk', 'success')
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not save that take', 'error')

@@ -90,12 +90,3 @@ export type TimerSettings = {
 export type Geometry = { x: number; y: number; w: number; h: number; radius: number; alpha: number }
 
 export type AssetKind = 'logo' | 'background' | 'sticker'
-
-export type StickerAsset = {
-  id: number
-  kind: AssetKind
-  name: string
-  type: string
-  createdAt: number
-  url: string
-}

@@ -9,10 +9,6 @@ import {
   WebMOutputFormat,
 } from 'mediabunny'
 
-export async function openRecordingInput(file: File): Promise<Input> {
-  return new Input({ formats: ALL_FORMATS, source: new BlobSource(file) })
-}
-
 export async function trimRecording(
   file: File,
   extension: 'mp4' | 'webm',
@@ -23,7 +19,7 @@ export async function trimRecording(
   const safeStart = Math.max(0, Math.min(start, end - 0.05))
   const safeEnd = Math.max(safeStart + 0.05, end)
 
-  const input = await openRecordingInput(file)
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) })
   try {
     const format = extension === 'webm' ? new WebMOutputFormat() : new Mp4OutputFormat({ fastStart: false })
     const target = new BufferTarget()

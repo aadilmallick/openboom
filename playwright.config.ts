@@ -22,6 +22,10 @@ export default defineConfig({
         '--use-fake-device-for-media-stream',
         '--autoplay-policy=no-user-gesture-required',
         '--enable-features=WebCodecs',
+        // Auto-accept the getDisplayMedia picker so screen sharing is testable.
+        '--auto-select-desktop-capture-source=Entire screen',
+        '--enable-usermedia-screen-capturing',
+        '--allow-http-screen-capture',
       ],
     },
     trace: 'retain-on-failure',

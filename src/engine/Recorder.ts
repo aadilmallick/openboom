@@ -84,18 +84,14 @@ export class Recorder {
   private audioTrackSource: MediaStreamAudioTrackSource | null = null
   private writable: FileSystemWritableFileStream | null = null
   private inFlight = false
-  private dropped = 0
   paused = false
-  caps: RecorderCaps | null = null
   readonly frameDuration: number
-  private useAudioBuffers = false
 
   constructor(fps = 30) {
     this.frameDuration = 1 / fps
   }
 
   async start(options: RecorderStartOptions): Promise<void> {
-    this.caps = options.caps
     this.writable = options.writable
     const format =
       options.caps.container === 'mp4' ? new Mp4OutputFormat({ fastStart: false }) : new WebMOutputFormat()
@@ -117,7 +113,6 @@ export class Recorder {
 
     if (options.audioTrack && options.caps.audioCodec) {
       if (AudioPumpSupported()) {
-        this.useAudioBuffers = true
         this.audioBufferSource = new AudioBufferSource(
           { codec: options.caps.audioCodec, quality: new Quality({ bitrate: 128_000 }) },
           { startTimestamp: 0 },
@@ -135,16 +130,9 @@ export class Recorder {
     await output.start()
   }
 
-  get acceptsAudioBuffers(): boolean {
-    return this.useAudioBuffers
-  }
-
   capture(timestampSeconds: number): void {
     if (this.paused || !this.videoSource) return
-    if (this.inFlight) {
-      this.dropped += 1
-      return
-    }
+    if (this.inFlight) return
     this.inFlight = true
     this.videoSource
       .add(timestampSeconds, this.frameDuration)
@@ -169,8 +157,8 @@ export class Recorder {
     this.audioTrackSource?.resume()
   }
 
-  async stop(): Promise<{ droppedFrames: number }> {
-    if (!this.output) return { droppedFrames: this.dropped }
+  async stop(): Promise<void> {
+    if (!this.output) return
     await this.output.finalize()
     this.output = null
     try {
@@ -179,7 +167,6 @@ export class Recorder {
       /* the stream may already be closed by the target */
     }
     this.writable = null
-    return { droppedFrames: this.dropped }
   }
 
   async cancel(): Promise<void> {

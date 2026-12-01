@@ -10,9 +10,7 @@ import { AudioMixer } from './AudioMixer'
 import { AudioPump } from './audioPump'
 import { BackgroundSegmenter, CameraProcessor } from './CameraProcessor'
 import { Compositor, type CompositorInput } from './Compositor'
-import { Recorder, detectRecorderCaps, type RecorderCaps } from './Recorder'
-
-const SCREEN_VIDEO_ID = 'openboom-screen-source'
+import type { Recorder, RecorderCaps } from './Recorder'
 
 export class StudioEngine {
   readonly compositor: Compositor
@@ -43,7 +41,6 @@ export class StudioEngine {
   private stageWatcher: number | null = null
   private disposed = false
   caps: RecorderCaps | null = null
-  lastError: string | null = null
 
   constructor() {
     this.compositor = new Compositor()
@@ -55,7 +52,7 @@ export class StudioEngine {
     this.compositor.canvas.setAttribute('aria-label', 'Live studio preview')
 
     this.screenVideo = document.createElement('video')
-    this.screenVideo.id = SCREEN_VIDEO_ID
+    this.screenVideo.id = 'openboom-screen-source'
     this.screenVideo.autoplay = true
     this.screenVideo.muted = true
     this.screenVideo.playsInline = true
@@ -109,6 +106,7 @@ export class StudioEngine {
   private startWorker(): void {
     if (this.worker) return
     const fps = useRuntimeStore.getState().fps
+    this.workerFps = fps
     const worker = new Worker(new URL('../workers/renderClock.worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = (event: MessageEvent<{ type: string }>) => {
       if (event.data.type === 'tick') this.frame(performance.now())
@@ -132,27 +130,21 @@ export class StudioEngine {
     const runtime = useRuntimeStore.getState()
     const wantsFixedClock = runtime.recording !== 'idle' || runtime.stageOpen
     if (wantsFixedClock) {
-      if (!this.worker) {
-        this.startWorker()
-      } else if (runtime.fps !== this.workerFps) {
+      if (!this.worker || this.workerFps !== runtime.fps) {
         this.stopWorker()
         this.startWorker()
       }
-    } else if (this.worker) {
-      this.stopWorker()
-      this.startRaf()
+      return
     }
-    if (!wantsFixedClock && this.rafId === null) this.startRaf()
+    if (this.worker) this.stopWorker()
+    if (this.rafId === null) this.startRaf()
   }
 
   private workerFps = 30
 
   setFps(fps: 30 | 60): void {
     useRuntimeStore.getState().setFps(fps)
-    if (this.worker) {
-      this.stopWorker()
-      this.startWorker()
-    }
+    this.syncLoop()
   }
 
   private startingCamera = false
@@ -171,7 +163,6 @@ export class StudioEngine {
       const message = describeMediaError(error, 'camera')
       const denied = error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')
       runtime.setCamera(denied ? 'denied' : 'error', message)
-      this.lastError = message
       this.startingCamera = false
       return
     }
@@ -192,7 +183,7 @@ export class StudioEngine {
   async startScreen(): Promise<void> {
     const runtime = useRuntimeStore.getState()
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      runtime.setScreen('error', 'Screen capture is not supported in this browser')
+      runtime.setScreen('error')
       runtime.toast('Screen capture is unavailable here', 'error')
       return
     }
@@ -216,7 +207,7 @@ export class StudioEngine {
       if (denied) {
         runtime.setScreen('idle')
       } else {
-        runtime.setScreen('error', describeMediaError(error, 'screen'))
+        runtime.setScreen('error')
         runtime.toast(describeMediaError(error, 'screen'), 'error')
       }
     }
@@ -289,13 +280,10 @@ export class StudioEngine {
 
   private frame(now: number): void {
     if (this.disposed) return
+    // Cheap and idempotent: keeps the frame clock in step with recording, the
+    // stage window and frame-rate changes without duplicating that policy.
+    this.syncLoop()
     const runtime = useRuntimeStore.getState()
-    this.workerFps = runtime.fps
-    if (runtime.recording !== 'idle' || runtime.stageOpen) {
-      if (!this.worker) this.syncLoop()
-    } else if (this.worker) {
-      this.syncLoop()
-    }
 
     const dt = this.lastFrame === 0 ? 1 / 30 : Math.min(0.3, (now - this.lastFrame) / 1000)
     this.lastFrame = now
@@ -459,28 +447,16 @@ export class StudioEngine {
     }
   }
 
-  async detectCaps(): Promise<RecorderCaps | null> {
-    try {
-      this.caps = await detectRecorderCaps()
-      return this.caps
-    } catch (error) {
-      this.caps = null
-      this.lastError = error instanceof Error ? error.message : 'Video encoding unavailable'
-      return null
-    }
-  }
-
   async record(): Promise<void> {
     const runtime = useRuntimeStore.getState()
     if (runtime.recording !== 'idle') return
     runtime.setRecording('starting')
     try {
-      const caps = this.caps ?? (await detectRecorderCaps())
+      // mediabunny is ~400 KB of muxing code; only pull it in for a take.
+      const { detectRecorderCaps, Recorder } = await import('./Recorder')
+      const caps = await detectRecorderCaps()
       this.caps = caps
       await persistStorage()
-      if (!this.audio.mixedTrack && runtime.mic !== 'live') {
-        // Recording narration is optional; the take simply has no audio track.
-      }
       const fileName = `take-${Date.now()}.${caps.extension}`
       const { writable } = await createRecordingWritable(fileName)
       const audioTrack = this.audio.mixedTrack
@@ -524,7 +500,7 @@ export class StudioEngine {
     this.audioPump?.pause()
     runtime.addClip(this.recordClock)
     runtime.setRecording('paused')
-    runtime.toast(`Clip ${runtime.clips.length + 1} started`, 'info')
+    runtime.toast(`Clip ${useRuntimeStore.getState().clips.length + 1} started`, 'info')
   }
 
   resumeRecording(): void {
@@ -567,7 +543,6 @@ export class StudioEngine {
       }
       await saveRecordingMeta(meta)
       runtime.upsertRecording(meta)
-      runtime.setActiveRecording(meta.id)
       runtime.setRecording('idle')
       runtime.setRecordElapsed(0)
       runtime.clearClips()
@@ -749,7 +724,3 @@ function capitalize(value: string): string {
 }
 
 export const engine = new StudioEngine()
-
-export function AudioPumpSupported(): boolean {
-  return AudioPump.supported()
-}

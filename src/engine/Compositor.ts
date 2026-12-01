@@ -3,8 +3,8 @@ import { PIP_SIZES } from '../lib/options'
 import type { Geometry, LayoutSettings, ThemeSettings, VideoSettings } from '../types/studio'
 import { OverlayRenderer, roundRect, type TimerView } from './OverlayRenderer'
 
-export const STAGE_WIDTH = 1920
-export const STAGE_HEIGHT = 1080
+const STAGE_WIDTH = 1920
+const STAGE_HEIGHT = 1080
 
 export type CompositorInput = {
   layout: LayoutSettings
@@ -495,7 +495,7 @@ export class Compositor {
   }
 }
 
-export function drawCover(
+function drawCover(
   ctx: CanvasRenderingContext2D,
   source: CanvasImageSource & { width?: number; height?: number },
   rect: { x: number; y: number; w: number; h: number },

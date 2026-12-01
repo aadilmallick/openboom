@@ -4,7 +4,7 @@ import { CanvasStage } from './components/CanvasStage'
 import { BottomDock } from './components/BottomDock'
 import { StatusBar } from './components/StatusBar'
 import { InspectorPanel } from './components/InspectorPanel'
-import { recordingsModals } from './components/Modals'
+import { Modals } from './components/Modals'
 import { RemoteLayer } from './components/remote/RemoteContent'
 import { RemoteProvider } from './components/remote/RemoteContext'
 import { Toasts } from './components/Toasts'
@@ -36,15 +36,6 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => {
-    const unsubscribe = useRuntimeStore.subscribe((state, previous) => {
-      if (state.recording !== previous.recording || state.stageOpen !== previous.stageOpen) {
-        engine.syncLoop()
-      }
-    })
-    return unsubscribe
-  }, [])
-
   return (
     <RemoteProvider>
       <div className="app-shell flex h-full min-h-0 flex-col">
@@ -57,7 +48,7 @@ export default function App() {
           </section>
           <InspectorPanel />
         </main>
-        {recordingsModals()}
+        <Modals />
         <RemoteLayer />
         <Toasts />
       </div>

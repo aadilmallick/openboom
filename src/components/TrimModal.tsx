@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Loader2, Scissors, Trash2, X } from 'lucide-react'
-import { clamp, formatBytes, formatDuration } from '../lib/format'
+import { clamp, exportName, formatBytes, formatDuration } from '../lib/format'
 import { removeRecording } from '../lib/library'
-import { deleteRecordingFile, getRecordingFile } from '../storage/opfs'
-import { saveBlob, trimRecording } from '../engine/Trimmer'
+import { getRecordingFile } from '../storage/opfs'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 
 export function TrimModal() {
@@ -59,11 +58,9 @@ export function TrimModal() {
     setBusy(true)
     setProgress(0)
     try {
+      const { saveBlob, trimRecording } = await import('../engine/Trimmer')
       const blob = await trimRecording(file, target.extension, start, end, (value) => setProgress(value))
-      const outcome = await saveBlob(
-        blob,
-        `${target.title.replace(/[^\w-]+/g, '-').toLowerCase()}-trimmed.${target.extension}`,
-      )
+      const outcome = await saveBlob(blob, exportName(target.title, target.extension, 'trimmed'))
       if (outcome !== 'canceled') toast('Trimmed take exported', 'success')
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Trim failed', 'error')
@@ -77,7 +74,8 @@ export function TrimModal() {
     if (!file) return
     setBusy(true)
     try {
-      const outcome = await saveBlob(file, `${target.title.replace(/[^\w-]+/g, '-').toLowerCase()}.${target.extension}`)
+      const { saveBlob } = await import('../engine/Trimmer')
+      const outcome = await saveBlob(file, exportName(target.title, target.extension))
       if (outcome !== 'canceled') toast('Take saved to disk', 'success')
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Export failed', 'error')
@@ -93,7 +91,6 @@ export function TrimModal() {
     }
     setBusy(true)
     try {
-      await deleteRecordingFile(target.fileName)
       await removeRecording(target)
       toast('Take deleted', 'info')
       setModal('none')
