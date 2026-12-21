@@ -51,24 +51,76 @@ function metaFromSession(session: TakeSession, file: File, duration: number): Re
   }
 }
 
+const activeTakeIds = new Set<string>()
+
+function takeLockName(sessionId: string): string {
+  return `openboom:take:${sessionId}`
+}
+
+/**
+ * Holds an exclusive lock for a live recording session so another tab's startup
+ * recovery will not delete or promote its journal while it is still active.
+ */
+export function acquireTakeLock(sessionId: string): () => void {
+  activeTakeIds.add(sessionId)
+  let released = false
+  let releaseLock: (() => void) | null = null
+
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    void navigator.locks
+      .request(takeLockName(sessionId), () => {
+        if (released) return Promise.resolve()
+        return new Promise<void>((resolve) => {
+          releaseLock = resolve
+        })
+      })
+      .catch(() => undefined)
+  }
+
+  return () => {
+    released = true
+    activeTakeIds.delete(sessionId)
+    releaseLock?.()
+    releaseLock = null
+  }
+}
+
+async function recoverSessionIfUnowned(session: TakeSession): Promise<RecordingMeta | null> {
+  if (activeTakeIds.has(session.id)) return null
+
+  const recover = async (): Promise<RecordingMeta | null> => {
+    if (activeTakeIds.has(session.id)) return null
+    const file = await getRecordingFile(session.fileName)
+    // Under ~8 KB there is no usable payload (e.g. the writer never flushed).
+    if (!file || file.size < 8192) {
+      await deleteTakeSession(session.id)
+      return null
+    }
+    const probe = await probeDuration(file)
+    if (!probe.ok) return null
+    const meta = metaFromSession(session, file, probe.duration)
+    await saveRecordingMeta(meta)
+    await deleteTakeSession(session.id).catch(() => undefined)
+    return meta
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request(takeLockName(session.id), { ifAvailable: true }, async (lock) => {
+      if (!lock) return null
+      return recover()
+    })
+  }
+  return recover()
+}
+
 async function runRecovery(): Promise<RecordingMeta[]> {
   const sessions = await listTakeSessions()
   if (sessions.length === 0) return []
 
   const recovered: RecordingMeta[] = []
   for (const session of sessions) {
-    const file = await getRecordingFile(session.fileName)
-    // Under ~8 KB there is no usable payload (e.g. the writer never flushed).
-    if (!file || file.size < 8192) {
-      await deleteTakeSession(session.id)
-      continue
-    }
-    const probe = await probeDuration(file)
-    if (!probe.ok) continue
-    const meta = metaFromSession(session, file, probe.duration)
-    await saveRecordingMeta(meta)
-    await deleteTakeSession(session.id).catch(() => undefined)
-    recovered.push(meta)
+    const meta = await recoverSessionIfUnowned(session)
+    if (meta) recovered.push(meta)
   }
 
   if (recovered.length > 0) {

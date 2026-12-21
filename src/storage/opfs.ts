@@ -21,6 +21,8 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
     let nextId = 0
     const pending = new Map<number, { resolve: () => void; reject: (error: Error) => void }>()
     let closed = false
+    let fatalError: Error | null = null
+    let streamController: WritableStreamDefaultController | null = null
 
     const rejectAll = (error: Error) => {
       for (const entry of pending.values()) entry.reject(error)
@@ -28,6 +30,7 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
     }
 
     const send = (message: Record<string, unknown>): Promise<void> => {
+      if (fatalError) return Promise.reject(fatalError)
       if (closed) return Promise.resolve()
       const id = ++nextId
       return new Promise((res, rej) => {
@@ -37,6 +40,7 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
     }
 
     const closeWorker = async () => {
+      if (fatalError) throw fatalError
       if (closed) return
       try {
         await send({ type: 'close' })
@@ -57,7 +61,9 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
 
     worker.onerror = () => {
       const error = new Error('OPFS writer worker failed')
+      fatalError = error
       rejectAll(error)
+      streamController?.error(error)
       if (!closed) {
         closed = true
         worker.terminate()
@@ -67,6 +73,9 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
     void send({ type: 'open', dirName: RECORDINGS_DIR, fileName })
       .then(() => {
         const writable = new WritableStream<RecordingChunk>({
+          start(controller) {
+            streamController = controller
+          },
           write(chunk) {
             const data = chunk instanceof Uint8Array ? chunk : chunk.data
             const position = chunk instanceof Uint8Array ? undefined : chunk.position

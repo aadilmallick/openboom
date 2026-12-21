@@ -23,7 +23,13 @@ import { useRuntimeStore } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
 import type { AssetKind, LayoutSettings, ThemeSettings, TimerSettings, VideoSettings } from '../types/studio'
 
-export type BrandKitAsset = { kind: AssetKind; name: string; type: string; data: string }
+export type BrandKitAsset = {
+  kind: AssetKind
+  name: string
+  type: string
+  data: string
+  target?: 'logo' | 'backdrop' | 'cameraBg'
+}
 
 export type BrandKit = {
   app: 'openboom'
@@ -159,6 +165,8 @@ function validateTimer(value: unknown): boolean {
   )
 }
 
+const ASSET_TARGETS = new Set(['logo', 'backdrop', 'cameraBg'])
+
 function validateAsset(value: unknown): value is BrandKitAsset {
   if (!isPlainObject(value)) return false
   return (
@@ -166,7 +174,8 @@ function validateAsset(value: unknown): value is BrandKitAsset {
     ASSET_KINDS.has(value.kind as AssetKind) &&
     typeof value.name === 'string' &&
     typeof value.type === 'string' &&
-    typeof value.data === 'string'
+    typeof value.data === 'string' &&
+    (value.target === undefined || (typeof value.target === 'string' && ASSET_TARGETS.has(value.target)))
   )
 }
 
@@ -196,17 +205,25 @@ function blobFromDataUrl(data: string): Blob {
   return new Blob([bytes], { type })
 }
 
-async function collect(kind: AssetKind, id: number | null): Promise<BrandKitAsset | null> {
+async function collect(
+  kind: AssetKind,
+  id: number | null,
+  target: BrandKitAsset['target'],
+): Promise<BrandKitAsset | null> {
   if (id == null) return null
   const record = await getAsset(id)
   if (!record) return null
-  return { kind, name: record.name, type: record.type, data: await readAsDataUrl(record.blob) }
+  return { kind, name: record.name, type: record.type, data: await readAsDataUrl(record.blob), target }
 }
 
 export async function buildBrandKit(): Promise<BrandKit> {
   const { theme, video, layout, timer } = useStudioStore.getState()
   const assets = (
-    await Promise.all([collect('logo', theme.logoAssetId), collect('background', theme.backdropAssetId)])
+    await Promise.all([
+      collect('logo', theme.logoAssetId, 'logo'),
+      collect('background', theme.backdropAssetId, 'backdrop'),
+      collect('background', video.bgAssetId, 'cameraBg'),
+    ])
   ).filter((asset): asset is BrandKitAsset => asset !== null)
 
   return {
@@ -255,10 +272,11 @@ export async function importBrandKit(file: File): Promise<void> {
     kind: asset.kind,
     name: asset.name,
     type: asset.type,
+    target: asset.target,
     blob: blobFromDataUrl(asset.data),
   }))
 
-  const ids: Partial<Record<AssetKind, number>> = {}
+  const ids: { logo?: number; backdrop?: number; cameraBg?: number } = {}
   const insertedIds: number[] = []
   try {
     for (const asset of decodedAssets) {
@@ -270,7 +288,9 @@ export async function importBrandKit(file: File): Promise<void> {
         createdAt: Date.now(),
       })
       insertedIds.push(id)
-      ids[asset.kind] = id
+      const slot =
+        asset.target ?? (asset.kind === 'logo' ? 'logo' : asset.kind === 'background' ? 'backdrop' : undefined)
+      if (slot) ids[slot] = id
     }
   } catch (error) {
     await Promise.all(insertedIds.map((id) => deleteAsset(id).catch(() => undefined)))
@@ -281,12 +301,12 @@ export async function importBrandKit(file: File): Promise<void> {
     ...DEFAULT_THEME,
     ...parsed.settings.theme,
     logoAssetId: ids.logo ?? null,
-    backdropAssetId: ids.background ?? null,
+    backdropAssetId: ids.backdrop ?? null,
   }
   const video: VideoSettings = {
     ...DEFAULT_VIDEO,
     ...parsed.settings.video,
-    bgAssetId: null,
+    bgAssetId: ids.cameraBg ?? null,
     deviceId: useStudioStore.getState().video.deviceId,
     microphoneId: useStudioStore.getState().video.microphoneId,
   }

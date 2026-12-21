@@ -33,14 +33,15 @@ export function applyCue(cue: Cue): void {
 
   if (cue.timer === 'none') return
   const runtime = useRuntimeStore.getState()
+  const mode = useStudioStore.getState().timer.mode
   if (cue.timer === 'start') {
-    if (runtime.timerRemaining <= 0.05) runtime.setTimerRemaining(cue.timerSeconds)
+    if (mode === 'countdown' && runtime.timerRemaining <= 0.05) runtime.setTimerRemaining(cue.timerSeconds)
     runtime.setTimerRunning(true)
   } else if (cue.timer === 'pause') {
     runtime.setTimerRunning(false)
   } else {
     runtime.setTimerRunning(false)
-    runtime.setTimerRemaining(cue.timerSeconds)
+    runtime.setTimerRemaining(mode === 'countdown' ? cue.timerSeconds : 0)
   }
 }
 

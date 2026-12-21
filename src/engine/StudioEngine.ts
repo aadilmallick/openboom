@@ -5,7 +5,7 @@ import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
 import { VIRTUAL_BACKGROUNDS } from '../lib/options'
 import { reactionById } from '../lib/reactions'
-import { freeDiskBytes } from '../lib/recovery'
+import { acquireTakeLock, freeDiskBytes } from '../lib/recovery'
 import { uid } from '../lib/format'
 import type { RenderImage } from '../types/studio'
 import { AudioMixer } from './AudioMixer'
@@ -52,6 +52,7 @@ export class StudioEngine {
   private workerLogoImage: HTMLImageElement | null | undefined
   private workerWallpaperImage: HTMLImageElement | null | undefined
   private recordFlush: (() => Promise<void>) | null = null
+  private releaseTakeLock: (() => void) | null = null
   private writeFailures = 0
   private session: TakeSession | null = null
   private mountedContainer: HTMLElement | null = null
@@ -684,8 +685,11 @@ export class StudioEngine {
       this.recordStartedAt = Date.now()
       this.writeFailures = 0
       // Journal the take so a crash or reload can still recover the footage.
+      const sessionId = uid('take')
+      this.releaseTakeLock?.()
+      this.releaseTakeLock = acquireTakeLock(sessionId)
       const session: TakeSession = {
-        id: uid('take'),
+        id: sessionId,
         fileName,
         startedAt: this.recordStartedAt,
         elapsed: 0,
@@ -704,6 +708,8 @@ export class StudioEngine {
       this.syncLoop()
     } catch (error) {
       this.recordFlush = null
+      this.releaseTakeLock?.()
+      this.releaseTakeLock = null
       const message = error instanceof Error ? error.message : 'Recording could not start'
       useRuntimeStore.getState().setRecording('idle')
       useRuntimeStore.getState().toast(message, 'error')
@@ -792,6 +798,8 @@ export class StudioEngine {
       runtime.upsertRecording(meta)
       if (session) await deleteTakeSession(session.id).catch(() => undefined)
       this.session = null
+      this.releaseTakeLock?.()
+      this.releaseTakeLock = null
       runtime.setRecording('idle')
       runtime.setRecordElapsed(0)
       runtime.clearClips()
@@ -803,6 +811,8 @@ export class StudioEngine {
     } catch (error) {
       this.rec = null
       this.recordFlush = null
+      this.releaseTakeLock?.()
+      this.releaseTakeLock = null
       // Keep the journal: the partial file is still on disk for recovery.
       runtime.setRecording('idle')
       runtime.setRecordElapsed(0)
@@ -1016,6 +1026,8 @@ export class StudioEngine {
     void this.rec?.cancel()
     this.rec = null
     this.checkpoint(true)
+    this.releaseTakeLock?.()
+    this.releaseTakeLock = null
     this.detachScreenStream()
     this.virtualCamera.stop()
     this.camera.dispose()
