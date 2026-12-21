@@ -27,6 +27,8 @@ let reloading = false
 let started = false
 let channel: BroadcastChannel | null = null
 let releaseRecordingHold: (() => void) | null = null
+let crossTabUpdateActivated = false
+let pendingReload = false
 
 const listeners = new Set<() => void>()
 
@@ -58,20 +60,27 @@ function reloadOnce(): void {
   window.location.reload()
 }
 
+function requestReload(): void {
+  if (useRuntimeStore.getState().recording === 'idle') {
+    pendingReload = false
+    reloadOnce()
+    return
+  }
+  pendingReload = true
+}
+
 function activateWaitingWorker(target: ServiceWorker): void {
   channel?.postMessage({ type: 'sw-applying' })
   target.postMessage({ type: 'SKIP_WAITING' })
   // Reload even if activation is slow; the waiting worker takes over regardless.
-  window.setTimeout(() => {
-    if (useRuntimeStore.getState().recording === 'idle') reloadOnce()
-  }, 2000)
+  window.setTimeout(requestReload, 2000)
 }
 
 export function applyServiceWorkerUpdate(): void {
   const target = waitingRegistration?.waiting
   setState({ applying: true })
   if (!target) {
-    if (useRuntimeStore.getState().recording === 'idle') reloadOnce()
+    requestReload()
     return
   }
 
@@ -93,7 +102,13 @@ export function applyServiceWorkerUpdate(): void {
 }
 
 function syncRecordingHold(): void {
-  const active = useRuntimeStore.getState().recording !== 'idle'
+  const recording = useRuntimeStore.getState().recording
+  const active = recording !== 'idle'
+  if (!active && pendingReload) {
+    pendingReload = false
+    reloadOnce()
+    return
+  }
   if (active && !releaseRecordingHold && typeof navigator !== 'undefined' && navigator.locks?.request) {
     let released = false
     let resolveLock: (() => void) | null = null
@@ -127,17 +142,17 @@ export function registerServiceWorker(): void {
   if (typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(SW_CHANNEL)
     channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type === 'sw-applying' && useRuntimeStore.getState().recording === 'idle') {
-        setState({ applying: true })
+      if (event.data?.type === 'sw-applying') {
+        crossTabUpdateActivated = true
       }
     }
   }
 
   const hadController = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // Never reload a tab that is actively recording; only reload idle tabs when an update is applying.
-    if (hadController && state.applying && useRuntimeStore.getState().recording === 'idle') {
-      reloadOnce()
+    // Only reload when this tab accepted the update or another tab activated it; defer if recording.
+    if (hadController && (state.applying || crossTabUpdateActivated)) {
+      requestReload()
     }
   })
 

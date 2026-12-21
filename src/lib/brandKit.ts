@@ -19,7 +19,7 @@ import {
   TIMER_POSITIONS,
 } from './options'
 import { deleteAsset, getAsset, putAsset } from '../storage/localDb'
-import { switchTimerMode } from '../hooks/useTimer'
+import { switchTimerMode, syncTimerDuration } from '../hooks/useTimer'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
 import type { AssetKind, LayoutSettings, ThemeSettings, TimerSettings, VideoSettings } from '../types/studio'
@@ -323,7 +323,12 @@ export async function importBrandKit(file: File): Promise<void> {
     ...parsed.settings.timer,
   }
 
+  const previousTimerMode = currentStudio.timer.mode
   currentStudio.replaceSettings({ theme, video, layout, timer })
-  switchTimerMode(timer.mode, timer.durationSec)
+  if (timer.mode !== previousTimerMode) {
+    switchTimerMode(timer.mode, timer.durationSec)
+  } else if (timer.mode === 'countdown') {
+    syncTimerDuration(timer.durationSec)
+  }
   runtime.toast('Brand kit applied', 'success')
 }
