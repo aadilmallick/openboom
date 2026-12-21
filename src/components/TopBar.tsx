@@ -6,13 +6,16 @@ import {
   PictureInPicture2,
   Play,
   Radio,
+  Redo2,
   SlidersHorizontal,
   Square,
+  Undo2,
   Zap,
 } from 'lucide-react'
 import { cn, formatDuration } from '../lib/format'
 import { engine } from '../engine/StudioEngine'
 import { useRuntimeStore } from '../store/useRuntimeStore'
+import { useStudioStore } from '../store/useStudioStore'
 import { useRemote } from './remote/RemoteContext'
 
 export function TopBar() {
@@ -26,6 +29,10 @@ export function TopBar() {
   const setInspectorOpen = useRuntimeStore((state) => state.setInspectorOpen)
   const toast = useRuntimeStore((state) => state.toast)
   const stageOpen = useRuntimeStore((state) => state.stageOpen)
+  const canUndo = useStudioStore((state) => state.past.length > 0)
+  const canRedo = useStudioStore((state) => state.future.length > 0)
+  const undo = useStudioStore((state) => state.undo)
+  const redo = useStudioStore((state) => state.redo)
   const { openRemote } = useRemote()
 
   const isRecording = recording === 'recording'
@@ -134,6 +141,29 @@ export function TopBar() {
         ) : null}
 
         <span className="mx-1 h-6 w-px bg-white/[0.07]" />
+
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={undo}
+          disabled={!canUndo}
+          aria-label="Undo last change"
+          data-testid="undo-button"
+          title="Undo (⌘Z)"
+        >
+          <Undo2 className="size-4" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={redo}
+          disabled={!canRedo}
+          aria-label="Redo last change"
+          data-testid="redo-button"
+          title="Redo (⇧⌘Z)"
+        >
+          <Redo2 className="size-4" />
+        </button>
 
         <button
           type="button"

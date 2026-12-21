@@ -31,14 +31,12 @@ type RuntimeState = {
   mic: MicStatus
   micError: string | null
   screen: ScreenStatus
-  screenError: string | null
   seg: SegStatus
   roughMask: boolean
   recording: RecordingStatus
   recordElapsed: number
   clips: number[]
   recordings: RecordingMeta[]
-  activeRecordingId: string | null
   trimTarget: RecordingMeta | null
   modal: ModalId
   inspectorOpen: boolean
@@ -47,6 +45,11 @@ type RuntimeState = {
   stageOpen: boolean
   fps: 30 | 60
   renderMode: 'raf' | 'worker'
+  offThread: boolean
+  cameraTrack: boolean
+  notesOpen: boolean
+  notesWindow: Window | null
+  reducedMotion: boolean
   storage: { usage: number; quota: number }
   timerRemaining: number
   timerRunning: boolean
@@ -57,7 +60,7 @@ type RuntimeState = {
 
   setCamera: (status: CameraStatus, error?: string | null) => void
   setMic: (status: MicStatus, error?: string | null) => void
-  setScreen: (status: ScreenStatus, error?: string | null) => void
+  setScreen: (status: ScreenStatus) => void
   setSeg: (status: SegStatus, rough?: boolean) => void
   setRecording: (status: RecordingStatus) => void
   setRecordElapsed: (seconds: number) => void
@@ -66,7 +69,6 @@ type RuntimeState = {
   setRecordings: (items: RecordingMeta[]) => void
   upsertRecording: (item: RecordingMeta) => void
   removeRecording: (id: string) => void
-  setActiveRecording: (id: string | null) => void
   openTrim: (item: RecordingMeta | null) => void
   setModal: (modal: ModalId) => void
   setInspectorOpen: (open: boolean) => void
@@ -75,6 +77,11 @@ type RuntimeState = {
   setStageOpen: (open: boolean) => void
   setFps: (fps: 30 | 60) => void
   setRenderMode: (mode: 'raf' | 'worker') => void
+  setOffThread: (enabled: boolean) => void
+  setCameraTrack: (enabled: boolean) => void
+  setNotesOpen: (open: boolean) => void
+  setNotesWindow: (win: Window | null) => void
+  setReducedMotion: (reduced: boolean) => void
   setStorage: (usage: number, quota: number) => void
   setTimerRemaining: (seconds: number) => void
   setTimerRunning: (running: boolean) => void
@@ -82,7 +89,6 @@ type RuntimeState = {
   setLevels: (mic: number, system: number) => void
   toast: (message: string, tone?: Toast['tone']) => void
   dismissToast: (id: number) => void
-  resetRuntime: () => void
 }
 
 let toastId = 0
@@ -93,14 +99,12 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   mic: 'idle',
   micError: null,
   screen: 'idle',
-  screenError: null,
   seg: 'off',
   roughMask: false,
   recording: 'idle',
   recordElapsed: 0,
   clips: [],
   recordings: [],
-  activeRecordingId: null,
   trimTarget: null,
   modal: 'none',
   inspectorOpen: true,
@@ -109,6 +113,11 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   stageOpen: false,
   fps: 30,
   renderMode: 'raf',
+  offThread: false,
+  cameraTrack: false,
+  notesOpen: false,
+  notesWindow: null,
+  reducedMotion: false,
   storage: { usage: 0, quota: 0 },
   timerRemaining: 300,
   timerRunning: false,
@@ -119,7 +128,7 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
 
   setCamera: (camera, camError = null) => set({ camera, camError }),
   setMic: (mic, micError = null) => set({ mic, micError }),
-  setScreen: (screen, screenError = null) => set({ screen, screenError }),
+  setScreen: (screen) => set({ screen }),
   setSeg: (seg, roughMask = false) => set({ seg, roughMask }),
   setRecording: (recording) => set({ recording }),
   setRecordElapsed: (recordElapsed) => set({ recordElapsed }),
@@ -131,7 +140,6 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
       recordings: [item, ...s.recordings.filter((r) => r.id !== item.id)],
     })),
   removeRecording: (id) => set((s) => ({ recordings: s.recordings.filter((r) => r.id !== id) })),
-  setActiveRecording: (activeRecordingId) => set({ activeRecordingId }),
   openTrim: (trimTarget) => set({ trimTarget, modal: trimTarget ? 'trim' : 'none' }),
   setModal: (modal) => set({ modal }),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
@@ -140,6 +148,11 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   setStageOpen: (stageOpen) => set({ stageOpen }),
   setFps: (fps) => set({ fps }),
   setRenderMode: (renderMode) => set({ renderMode }),
+  setOffThread: (offThread) => set({ offThread }),
+  setCameraTrack: (cameraTrack) => set({ cameraTrack }),
+  setNotesOpen: (notesOpen) => set({ notesOpen }),
+  setNotesWindow: (notesWindow) => set({ notesWindow }),
+  setReducedMotion: (reducedMotion) => set({ reducedMotion }),
   setStorage: (usage, quota) => set({ storage: { usage, quota } }),
   setTimerRemaining: (timerRemaining) => set({ timerRemaining }),
   setTimerRunning: (timerRunning) => set({ timerRunning }),
@@ -148,23 +161,4 @@ export const useRuntimeStore = create<RuntimeState>((set) => ({
   toast: (message, tone = 'info') =>
     set((s) => ({ toasts: [...s.toasts.slice(-2), { id: ++toastId, tone, message }] })),
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
-  resetRuntime: () =>
-    set({
-      camera: 'idle',
-      camError: null,
-      mic: 'idle',
-      micError: null,
-      screen: 'idle',
-      screenError: null,
-      recording: 'idle',
-      recordElapsed: 0,
-      clips: [],
-      activeRecordingId: null,
-      trimTarget: null,
-      renderMode: 'raf',
-      timerRunning: false,
-      micMuted: false,
-      micLevel: 0,
-      systemLevel: 0,
-    }),
 }))

@@ -3,7 +3,6 @@ export type AudioLevels = { mic: number; system: number }
 export class AudioMixer {
   private ctx: AudioContext | null = null
   private micStream: MediaStream | null = null
-  private systemStream: MediaStream | null = null
   private micSource: MediaStreamAudioSourceNode | null = null
   private systemSource: MediaStreamAudioSourceNode | null = null
   private micGain: GainNode | null = null
@@ -16,16 +15,8 @@ export class AudioMixer {
   private systemBuffer: Float32Array = new Float32Array(1024)
   private muted = false
 
-  get context(): AudioContext | null {
-    return this.ctx
-  }
-
   get mixedTrack(): MediaStreamTrack | null {
     return this.destination?.stream.getAudioTracks()[0] ?? null
-  }
-
-  get micLive(): boolean {
-    return !!this.micStream
   }
 
   get mutedState(): boolean {
@@ -87,7 +78,6 @@ export class AudioMixer {
   }
 
   async attachSystemAudio(stream: MediaStream | null): Promise<void> {
-    this.systemStream = stream
     const tracks = stream?.getAudioTracks() ?? []
     if (tracks.length === 0) return
     const ctx = await this.ensureContext()

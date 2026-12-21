@@ -1,4 +1,4 @@
-import { Camera, ChevronRight, LayoutTemplate, Palette, Sparkles, Timer } from 'lucide-react'
+import { Camera, ChevronRight, LayoutTemplate, ListOrdered, Palette, Sparkles, Timer } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '../lib/format'
 import type { TabId } from '../types/studio'
@@ -8,6 +8,7 @@ import { ThemesTab } from './tabs/ThemesTab'
 import { PresentTab } from './tabs/PresentTab'
 import { ReactTab } from './tabs/ReactTab'
 import { TimerTab } from './tabs/TimerTab'
+import { CuesTab } from './CuesTab'
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'video', label: 'Video', icon: Camera },
@@ -15,6 +16,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: 'present', label: 'Present', icon: LayoutTemplate },
   { id: 'react', label: 'React', icon: Sparkles },
   { id: 'timer', label: 'Timer', icon: Timer },
+  { id: 'cues', label: 'Cues', icon: ListOrdered },
 ]
 
 export function InspectorPanel() {
@@ -96,6 +98,9 @@ export function InspectorPanel() {
         </div>
         <div className={cn(tab === 'timer' ? 'block' : 'hidden')} data-panel="timer">
           <TimerTab />
+        </div>
+        <div className={cn(tab === 'cues' ? 'block' : 'hidden')} data-panel="cues">
+          <CuesTab />
         </div>
       </div>
 

@@ -15,11 +15,6 @@ export async function uploadAsset(kind: AssetKind, file: File): Promise<number> 
   })
 }
 
-export function getCachedImage(id: number | null | undefined): HTMLImageElement | null {
-  if (id == null) return null
-  return imageCache.get(id) ?? null
-}
-
 export async function ensureImage(id: number | null | undefined): Promise<HTMLImageElement | null> {
   if (id == null) return null
   const cached = imageCache.get(id)
@@ -69,9 +64,4 @@ export async function assetUrl(id: number): Promise<string | null> {
 
 export async function listStickerAssets() {
   return listAssets('sticker')
-}
-
-export function releaseAssetUrls(): void {
-  for (const url of urlCache.values()) URL.revokeObjectURL(url)
-  urlCache.clear()
 }

@@ -1,33 +1,10 @@
-import {
-  Camera,
-  Columns2,
-  Mic,
-  MicOff,
-  Monitor,
-  MonitorUp,
-  PictureInPicture2,
-  Smartphone,
-  SquareUser,
-  Video,
-  VideoOff,
-  ZoomIn,
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { Mic, MicOff, MonitorUp, Video, VideoOff, ZoomIn } from 'lucide-react'
 import { cn } from '../lib/format'
+import { LAYOUT_ICONS } from '../lib/layoutIcons'
 import { LAYOUTS } from '../lib/options'
-import type { LayoutId } from '../types/studio'
 import { engine } from '../engine/StudioEngine'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
-
-const LAYOUT_ICONS: Record<LayoutId, LucideIcon> = {
-  'camera-only': Camera,
-  pip: PictureInPicture2,
-  'side-by-side': Columns2,
-  'presenter-overlay': SquareUser,
-  'screen-only': Monitor,
-  'mobile-frame': Smartphone,
-}
 
 export function BottomDock() {
   const layout = useStudioStore((state) => state.layout)

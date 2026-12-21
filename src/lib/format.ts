@@ -50,9 +50,7 @@ export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
 
-export function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '')
-  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean
-  const int = Number.parseInt(full || '818cf8', 16)
-  return [(int >> 16) & 255, (int >> 8) & 255, int & 255]
+export function exportName(title: string, extension: string, suffix = ''): string {
+  const slug = title.replace(/[^\w-]+/g, '-').toLowerCase()
+  return `${slug}${suffix ? `-${suffix}` : ''}.${extension}`
 }

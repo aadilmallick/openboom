@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { copyStyles } from '../lib/window'
 
 type DocumentPictureInPictureApi = {
   requestWindow: (options: {
@@ -55,24 +56,4 @@ export function useDocumentPiP(): {
   }, [pipWindow])
 
   return { supported, pipWindow, open, close }
-}
-
-function copyStyles(target: Window): void {
-  for (const sheet of Array.from(document.styleSheets)) {
-    try {
-      const css = Array.from(sheet.cssRules)
-        .map((rule) => rule.cssText)
-        .join('\n')
-      const style = target.document.createElement('style')
-      style.textContent = css
-      target.document.head.appendChild(style)
-    } catch {
-      if (sheet.href) {
-        const link = target.document.createElement('link')
-        link.rel = 'stylesheet'
-        link.href = sheet.href
-        target.document.head.appendChild(link)
-      }
-    }
-  }
 }

@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { AssetKind } from '../types/studio'
-import type { RecordingMeta } from '../store/useRuntimeStore'
+import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 
 export type AssetRecord = {
   id?: number
@@ -9,6 +9,18 @@ export type AssetRecord = {
   type: string
   blob: Blob
   createdAt: number
+}
+
+/** Written while a take is in flight so a crash or reload can recover it. */
+export type TakeSession = {
+  id: string
+  fileName: string
+  startedAt: number
+  elapsed: number
+  fps: number
+  extension: 'mp4' | 'webm'
+  mimeType: string
+  clips: number[]
 }
 
 interface OpenBoomDB extends DBSchema {
@@ -22,13 +34,35 @@ interface OpenBoomDB extends DBSchema {
     value: RecordingMeta
     indexes: { 'by-created': number }
   }
+  sessions: {
+    key: string
+    value: TakeSession
+    indexes: { 'by-started': number }
+  }
 }
 
 let dbPromise: Promise<IDBPDatabase<OpenBoomDB>> | null = null
+let pendingCloseUnsubscribe: (() => void) | null = null
+
+function closeOnIdle(db: IDBPDatabase<OpenBoomDB>, promise: Promise<IDBPDatabase<OpenBoomDB>>) {
+  if (useRuntimeStore.getState().recording === 'idle') {
+    db.close()
+    if (dbPromise === promise) dbPromise = null
+    return
+  }
+  if (pendingCloseUnsubscribe) return
+  pendingCloseUnsubscribe = useRuntimeStore.subscribe((state) => {
+    if (state.recording !== 'idle') return
+    pendingCloseUnsubscribe?.()
+    pendingCloseUnsubscribe = null
+    db.close()
+    if (dbPromise === promise) dbPromise = null
+  })
+}
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<OpenBoomDB>('openboom', 1, {
+    const promise = openDB<OpenBoomDB>('openboom', 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('assets')) {
           const store = db.createObjectStore('assets', { keyPath: 'id', autoIncrement: true })
@@ -38,8 +72,24 @@ function getDb() {
           const store = db.createObjectStore('recordings', { keyPath: 'id' })
           store.createIndex('by-created', 'createdAt')
         }
+        if (!db.objectStoreNames.contains('sessions')) {
+          const store = db.createObjectStore('sessions', { keyPath: 'id' })
+          store.createIndex('by-started', 'startedAt')
+        }
+      },
+      blocked() {
+        useRuntimeStore
+          .getState()
+          .toast('Close or reload older OpenBoom tabs to finish updating local storage', 'info')
+      },
+      blocking() {
+        void promise.then((db) => closeOnIdle(db, promise))
+      },
+      terminated() {
+        if (dbPromise === promise) dbPromise = null
       },
     })
+    dbPromise = promise
   }
   return dbPromise
 }
@@ -70,6 +120,11 @@ export async function saveRecordingMeta(meta: RecordingMeta): Promise<void> {
   await db.put('recordings', meta)
 }
 
+export async function getRecordingMeta(id: string): Promise<RecordingMeta | undefined> {
+  const db = await getDb()
+  return db.get('recordings', id)
+}
+
 export async function listRecordingMeta(): Promise<RecordingMeta[]> {
   const db = await getDb()
   const all = await db.getAll('recordings')
@@ -79,4 +134,20 @@ export async function listRecordingMeta(): Promise<RecordingMeta[]> {
 export async function deleteRecordingMeta(id: string): Promise<void> {
   const db = await getDb()
   await db.delete('recordings', id)
+}
+
+export async function saveTakeSession(session: TakeSession): Promise<void> {
+  const db = await getDb()
+  await db.put('sessions', session)
+}
+
+export async function listTakeSessions(): Promise<TakeSession[]> {
+  const db = await getDb()
+  const all = await db.getAll('sessions')
+  return all.sort((a, b) => b.startedAt - a.startedAt)
+}
+
+export async function deleteTakeSession(id: string): Promise<void> {
+  const db = await getDb()
+  await db.delete('sessions', id)
 }

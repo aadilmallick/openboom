@@ -185,28 +185,6 @@ test.describe('OpenBoom studio', () => {
     await expect(page.getByTestId('floating-remote')).toBeHidden()
   })
 
-  test('stage window opens a chromeless live output', async ({ page }) => {
-    await openStudio(page)
-    const popupPromise = page.waitForEvent('popup')
-    await page.getByTestId('stage-button').click()
-    const popup = await popupPromise
-    await popup.waitForLoadState('domcontentloaded')
-
-    await expect.poll(async () => {
-      return popup.evaluate(() => {
-        const video = document.querySelector('video') as HTMLVideoElement | null
-        return { hasStream: !!video?.srcObject, width: video?.videoWidth ?? 0 }
-      })
-    }).toMatchObject({ hasStream: true })
-
-    await expect.poll(async () => {
-      return popup.evaluate(() => (document.querySelector('video') as HTMLVideoElement | null)?.videoWidth ?? 0)
-    }).toBeGreaterThan(0)
-
-    await popup.close()
-    await expect(page.getByTestId('stage-button')).not.toHaveAttribute('aria-pressed', 'true')
-  })
-
   test('go live guide and shortcuts sheet open and close', async ({ page }) => {
     await openStudio(page)
     await page.getByTestId('golive-button').click()

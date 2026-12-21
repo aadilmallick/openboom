@@ -1,14 +1,20 @@
 import { X } from 'lucide-react'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 
 const SHORTCUTS: { keys: string[]; action: string }[] = [
   { keys: ['1', '6'], action: 'Switch layouts — Camera, PiP, Split, Overlay, Screen, Mobile' },
+  { keys: ['Space'], action: 'Advance the cue sheet (next beat of the run of show)' },
+  { keys: ['Shift', 'Space'], action: 'Pause / resume the take while recording' },
+  { keys: ['←', '→'], action: 'Step back or forward through cues' },
   { keys: ['Z'], action: 'Arm cinematic zoom (click canvas to set the focus)' },
   { keys: ['Esc'], action: 'Ease out of zoom / close modal' },
   { keys: ['O'], action: 'Toggle the cam-off holding poster' },
   { keys: ['M'], action: 'Mute or unmute the microphone' },
   { keys: ['R'], action: 'Start recording, or stop the current take' },
-  { keys: ['Space'], action: 'Pause / resume the take while recording' },
+  { keys: ['N'], action: 'Open or close the presenter notes window' },
+  { keys: ['⌘Z'], action: 'Undo the last look, layout or cue change' },
+  { keys: ['⇧⌘Z'], action: 'Redo' },
   { keys: ['P'], action: 'Open the Stage output window' },
   { keys: ['G'], action: 'Open the Go Live guide' },
   { keys: ['?'], action: 'Toggle this shortcuts sheet' },
@@ -17,12 +23,13 @@ const SHORTCUTS: { keys: string[]; action: string }[] = [
 export function ShortcutsModal() {
   const modal = useRuntimeStore((state) => state.modal)
   const setModal = useRuntimeStore((state) => state.setModal)
+  const trapRef = useFocusTrap<HTMLDivElement>(modal === 'shortcuts')
 
   if (modal !== 'shortcuts') return null
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" data-testid="shortcuts-modal">
-      <div className="modal-panel max-w-lg">
+      <div className="modal-panel max-w-lg" ref={trapRef} tabIndex={-1}>
         <header className="flex items-center justify-between border-b border-white/[0.07] px-5 py-4">
           <div>
             <h2 className="text-sm font-semibold text-white">Shortcuts</h2>

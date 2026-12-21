@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import { engine } from '../engine/StudioEngine'
+import { stepCue, stopCueRun } from '../lib/cues'
+import { toggleNotes } from '../lib/notes'
 import { LAYOUTS } from '../lib/options'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
@@ -16,15 +18,30 @@ function isTypingTarget(target: EventTarget | null): boolean {
   )
 }
 
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return !!target.closest(
+    'button, a[href], summary, input, select, textarea, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"]',
+  )
+}
+
 export function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return
       if (isTypingTarget(event.target)) return
 
       const studio = useStudioStore.getState()
       const runtime = useRuntimeStore.getState()
       const key = event.key
+
+      if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) studio.redo()
+        else studio.undo()
+        return
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return
 
       if (key === 'Escape') {
         if (runtime.modal !== 'none') {
@@ -35,6 +52,35 @@ export function useShortcuts(): void {
           event.preventDefault()
           studio.setLayout({ magnify: false })
         }
+        return
+      }
+
+      if (key === ' ' || key === 'Spacebar') {
+        if (!event.shiftKey && isInteractiveControl(event.target)) return
+        event.preventDefault()
+        // Shift+Space always drives the take; Space drives the run of show.
+        if (event.shiftKey) {
+          toggleTake()
+          return
+        }
+        if (stepCue(1)) return
+        // Past the final cue, Space closes the run instead of falling back to the take.
+        if (studio.cueIndex != null) {
+          stopCueRun()
+          return
+        }
+        toggleTake()
+        return
+      }
+
+      if (key === 'ArrowRight') {
+        event.preventDefault()
+        stepCue(1)
+        return
+      }
+      if (key === 'ArrowLeft') {
+        event.preventDefault()
+        stepCue(-1)
         return
       }
 
@@ -60,19 +106,16 @@ export function useShortcuts(): void {
           event.preventDefault()
           engine.toggleMute()
           break
+        case 'n':
+          event.preventDefault()
+          void toggleNotes()
+          break
         case 'r':
           event.preventDefault()
           if (runtime.recording === 'idle') {
             void engine.record()
           } else if (runtime.recording === 'recording' || runtime.recording === 'paused') {
             void engine.stopRecording()
-          }
-          break
-        case ' ':
-          if (runtime.recording === 'recording' || runtime.recording === 'paused') {
-            event.preventDefault()
-            if (runtime.recording === 'recording') engine.pauseRecording()
-            else engine.resumeRecording()
           }
           break
         case 'p':
@@ -90,6 +133,12 @@ export function useShortcuts(): void {
         default:
           break
       }
+    }
+
+    const toggleTake = () => {
+      const runtime = useRuntimeStore.getState()
+      if (runtime.recording === 'recording') engine.pauseRecording()
+      else if (runtime.recording === 'paused') engine.resumeRecording()
     }
 
     window.addEventListener('keydown', onKeyDown)
