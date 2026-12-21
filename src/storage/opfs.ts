@@ -29,6 +29,16 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
       pending.clear()
     }
 
+    const failWorker = (error: Error) => {
+      if (!fatalError) fatalError = error
+      rejectAll(fatalError)
+      streamController?.error(fatalError)
+      if (!closed) {
+        closed = true
+        worker.terminate()
+      }
+    }
+
     const send = (message: Record<string, unknown>): Promise<void> => {
       if (fatalError) return Promise.reject(fatalError)
       if (closed) return Promise.resolve()
@@ -53,21 +63,22 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
     worker.onmessage = (event: MessageEvent<{ type: string; id: number; message?: string }>) => {
       const { type, id, message } = event.data
       const entry = pending.get(id)
-      if (!entry) return
+      if (!entry) {
+        if (type === 'error') failWorker(new Error(message || 'OPFS write failed'))
+        return
+      }
       pending.delete(id)
-      if (type === 'error') entry.reject(new Error(message || 'OPFS write failed'))
-      else entry.resolve()
+      if (type === 'error') {
+        const error = new Error(message || 'OPFS write failed')
+        entry.reject(error)
+        failWorker(error)
+      } else {
+        entry.resolve()
+      }
     }
 
     worker.onerror = () => {
-      const error = new Error('OPFS writer worker failed')
-      fatalError = error
-      rejectAll(error)
-      streamController?.error(error)
-      if (!closed) {
-        closed = true
-        worker.terminate()
-      }
+      failWorker(new Error('OPFS writer worker failed'))
     }
 
     void send({ type: 'open', dirName: RECORDINGS_DIR, fileName })
@@ -95,9 +106,9 @@ function createWorkerWritable(fileName: string): Promise<RecordingWritable> {
         })
       })
       .catch((error) => {
-        closed = true
-        worker.terminate()
-        reject(error)
+        const err = error instanceof Error ? error : new Error('OPFS writer setup failed')
+        failWorker(err)
+        reject(err)
       })
   })
 }

@@ -120,6 +120,11 @@ export async function saveRecordingMeta(meta: RecordingMeta): Promise<void> {
   await db.put('recordings', meta)
 }
 
+export async function getRecordingMeta(id: string): Promise<RecordingMeta | undefined> {
+  const db = await getDb()
+  return db.get('recordings', id)
+}
+
 export async function listRecordingMeta(): Promise<RecordingMeta[]> {
   const db = await getDb()
   const all = await db.getAll('recordings')

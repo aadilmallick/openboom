@@ -19,6 +19,7 @@ import {
   TIMER_POSITIONS,
 } from './options'
 import { deleteAsset, getAsset, putAsset } from '../storage/localDb'
+import { switchTimerMode } from '../hooks/useTimer'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
 import type { AssetKind, LayoutSettings, ThemeSettings, TimerSettings, VideoSettings } from '../types/studio'
@@ -218,6 +219,7 @@ async function collect(
 
 export async function buildBrandKit(): Promise<BrandKit> {
   const { theme, video, layout, timer } = useStudioStore.getState()
+  const { deviceId: _deviceId, microphoneId: _microphoneId, ...exportedVideo } = video
   const assets = (
     await Promise.all([
       collect('logo', theme.logoAssetId, 'logo'),
@@ -230,7 +232,7 @@ export async function buildBrandKit(): Promise<BrandKit> {
     app: 'openboom',
     version: 1,
     exportedAt: new Date().toISOString(),
-    settings: { theme, video, layout, timer },
+    settings: { theme, video: exportedVideo, layout, timer },
     assets,
   }
 }
@@ -297,6 +299,7 @@ export async function importBrandKit(file: File): Promise<void> {
     throw error
   }
 
+  const currentStudio = useStudioStore.getState()
   const theme: ThemeSettings = {
     ...DEFAULT_THEME,
     ...parsed.settings.theme,
@@ -307,15 +310,20 @@ export async function importBrandKit(file: File): Promise<void> {
     ...DEFAULT_VIDEO,
     ...parsed.settings.video,
     bgAssetId: ids.cameraBg ?? null,
-    deviceId: useStudioStore.getState().video.deviceId,
-    microphoneId: useStudioStore.getState().video.microphoneId,
+    deviceId: currentStudio.video.deviceId,
+    microphoneId: currentStudio.video.microphoneId,
+  }
+  const layout: LayoutSettings = {
+    ...DEFAULT_LAYOUT,
+    ...parsed.settings.layout,
+    camOff: currentStudio.layout.camOff,
+  }
+  const timer: TimerSettings = {
+    ...DEFAULT_TIMER,
+    ...parsed.settings.timer,
   }
 
-  useStudioStore.getState().replaceSettings({
-    theme,
-    video,
-    layout: { ...DEFAULT_LAYOUT, ...parsed.settings.layout },
-    timer: { ...DEFAULT_TIMER, ...parsed.settings.timer },
-  })
+  currentStudio.replaceSettings({ theme, video, layout, timer })
+  switchTimerMode(timer.mode, timer.durationSec)
   runtime.toast('Brand kit applied', 'success')
 }

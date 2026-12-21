@@ -1,5 +1,11 @@
 import { refreshLibrary } from './library'
-import { deleteTakeSession, listTakeSessions, saveRecordingMeta, type TakeSession } from '../storage/localDb'
+import {
+  deleteTakeSession,
+  getRecordingMeta,
+  listTakeSessions,
+  saveRecordingMeta,
+  type TakeSession,
+} from '../storage/localDb'
 import { estimateStorage, getRecordingFile } from '../storage/opfs'
 import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 
@@ -90,6 +96,11 @@ async function recoverSessionIfUnowned(session: TakeSession): Promise<RecordingM
 
   const recover = async (): Promise<RecordingMeta | null> => {
     if (activeTakeIds.has(session.id)) return null
+    const existing = await getRecordingMeta(session.id)
+    if (existing) {
+      await deleteTakeSession(session.id).catch(() => undefined)
+      return null
+    }
     const file = await getRecordingFile(session.fileName)
     // Under ~8 KB there is no usable payload (e.g. the writer never flushed).
     if (!file || file.size < 8192) {

@@ -1,3 +1,5 @@
+import { useRuntimeStore } from '../store/useRuntimeStore'
+
 /**
  * Owns the service worker lifecycle so the UI can offer a real update prompt.
  *
@@ -5,6 +7,8 @@
  * is a no-op during `vite` dev (and during tests, which run the dev server).
  */
 const SW_URL = '/sw.js'
+const SW_CHANNEL = 'openboom:sw'
+const RECORDING_HOLD_LOCK = 'openboom:sw-recording-hold'
 
 export type ServiceWorkerState = {
   /** The app shell is cached and will load without a network. */
@@ -21,6 +25,8 @@ let state: ServiceWorkerState = INITIAL_STATE
 let waitingRegistration: ServiceWorkerRegistration | null = null
 let reloading = false
 let started = false
+let channel: BroadcastChannel | null = null
+let releaseRecordingHold: (() => void) | null = null
 
 const listeners = new Set<() => void>()
 
@@ -52,16 +58,62 @@ function reloadOnce(): void {
   window.location.reload()
 }
 
+function activateWaitingWorker(target: ServiceWorker): void {
+  channel?.postMessage({ type: 'sw-applying' })
+  target.postMessage({ type: 'SKIP_WAITING' })
+  // Reload even if activation is slow; the waiting worker takes over regardless.
+  window.setTimeout(() => {
+    if (useRuntimeStore.getState().recording === 'idle') reloadOnce()
+  }, 2000)
+}
+
 export function applyServiceWorkerUpdate(): void {
   const target = waitingRegistration?.waiting
   setState({ applying: true })
   if (!target) {
-    reloadOnce()
+    if (useRuntimeStore.getState().recording === 'idle') reloadOnce()
     return
   }
-  target.postMessage({ type: 'SKIP_WAITING' })
-  // Reload even if activation is slow; the waiting worker takes over regardless.
-  window.setTimeout(reloadOnce, 2000)
+
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    void navigator.locks.request(RECORDING_HOLD_LOCK, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+      if (lock) {
+        activateWaitingWorker(target)
+        return
+      }
+      useRuntimeStore.getState().toast('Another tab is recording — update will apply once it finishes', 'info')
+      await navigator.locks.request(RECORDING_HOLD_LOCK, { mode: 'exclusive' }, () => {
+        activateWaitingWorker(target)
+      })
+    })
+    return
+  }
+
+  activateWaitingWorker(target)
+}
+
+function syncRecordingHold(): void {
+  const active = useRuntimeStore.getState().recording !== 'idle'
+  if (active && !releaseRecordingHold && typeof navigator !== 'undefined' && navigator.locks?.request) {
+    let released = false
+    let resolveLock: (() => void) | null = null
+    releaseRecordingHold = () => {
+      released = true
+      resolveLock?.()
+      resolveLock = null
+      releaseRecordingHold = null
+    }
+    void navigator.locks
+      .request(RECORDING_HOLD_LOCK, { mode: 'shared' }, () => {
+        if (released) return Promise.resolve()
+        return new Promise<void>((resolve) => {
+          resolveLock = resolve
+        })
+      })
+      .catch(() => undefined)
+  } else if (!active && releaseRecordingHold) {
+    releaseRecordingHold()
+  }
 }
 
 export function registerServiceWorker(): void {
@@ -69,10 +121,24 @@ export function registerServiceWorker(): void {
   started = true
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
 
+  syncRecordingHold()
+  useRuntimeStore.subscribe(syncRecordingHold)
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    channel = new BroadcastChannel(SW_CHANNEL)
+    channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type === 'sw-applying' && useRuntimeStore.getState().recording === 'idle') {
+        setState({ applying: true })
+      }
+    }
+  }
+
   const hadController = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // The very first install also fires this; only a real update accepted by this tab reloads.
-    if (hadController && state.applying) reloadOnce()
+    // Never reload a tab that is actively recording; only reload idle tabs when an update is applying.
+    if (hadController && state.applying && useRuntimeStore.getState().recording === 'idle') {
+      reloadOnce()
+    }
   })
 
   const start = () => void watch(hadController)

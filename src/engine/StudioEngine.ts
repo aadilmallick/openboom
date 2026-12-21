@@ -971,8 +971,12 @@ export class StudioEngine {
     const runtime = useRuntimeStore.getState()
     if (!enabled) {
       runtime.setCameraTrack(false)
-      if (!runtime.stageOpen) this.virtualCamera.stop()
-      runtime.toast('OpenBoom Camera stopped', 'info')
+      if (!runtime.stageOpen) {
+        this.virtualCamera.stop()
+        runtime.toast('OpenBoom Camera stopped', 'info')
+      } else {
+        runtime.toast('OpenBoom Camera stays active while Stage is open — close Stage to stop the shared track', 'info')
+      }
       return
     }
     if (!this.virtualCamera.start()) {

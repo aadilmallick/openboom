@@ -14,36 +14,64 @@ export function useFocusTrap<T extends HTMLElement>(active = true) {
     const node = ref.current
     if (!node) return
 
+    const addedTabIndex = !node.hasAttribute('tabindex')
+    if (addedTabIndex) node.setAttribute('tabindex', '-1')
+
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const focusable = () =>
       Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
         (element) => element.offsetWidth > 0 || element.offsetHeight > 0 || element === document.activeElement,
       )
 
-    const target = focusable()[0] ?? node
-    target.focus({ preventScroll: true })
+    const restoreInside = () => {
+      const target = focusable()[0] ?? node
+      target.focus({ preventScroll: true })
+    }
+
+    restoreInside()
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return
       const items = focusable()
       if (items.length === 0) {
         event.preventDefault()
+        node.focus({ preventScroll: true })
         return
       }
       const first = items[0]
       const last = items[items.length - 1]
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+      if (event.shiftKey && (document.activeElement === first || !node.contains(document.activeElement) || document.activeElement === node)) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (document.activeElement === last || !node.contains(document.activeElement))) {
         event.preventDefault()
         first.focus()
       }
     }
 
-    node.addEventListener('keydown', onKeyDown)
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !node.contains(event.target)) {
+        restoreInside()
+      }
+    }
+
+    const onFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && node.contains(event.relatedTarget)) return
+      queueMicrotask(() => {
+        if (node.isConnected && !node.contains(document.activeElement)) {
+          restoreInside()
+        }
+      })
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('focusin', onFocusIn)
+    node.addEventListener('focusout', onFocusOut)
     return () => {
-      node.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('focusin', onFocusIn)
+      node.removeEventListener('focusout', onFocusOut)
+      if (addedTabIndex) node.removeAttribute('tabindex')
       previous?.focus?.({ preventScroll: true })
     }
   }, [active])

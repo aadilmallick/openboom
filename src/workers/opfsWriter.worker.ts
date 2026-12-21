@@ -63,8 +63,16 @@ self.onmessage = async (event: MessageEvent<Message>) => {
       case 'write': {
         if (!accessHandle) throw new Error('OPFS writer is not open')
         const at = typeof message.position === 'number' ? message.position : cursor
-        const written = accessHandle.write(message.data, { at })
-        cursor = at + written
+        let offset = 0
+        while (offset < message.data.byteLength) {
+          const view = offset === 0 ? message.data : message.data.subarray(offset)
+          const written = accessHandle.write(view, { at: at + offset })
+          if (written <= 0) {
+            throw new Error('OPFS short write made no progress')
+          }
+          offset += written
+        }
+        cursor = at + offset
         dirty = true
         self.postMessage({ type: 'ack', id: message.id })
         return
