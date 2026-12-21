@@ -28,7 +28,8 @@ type DrawMessage = {
 type AssetMessage = { type: 'logo' | 'wallpaper'; image: ImageBitmap | null }
 type StickerMessage = { type: 'sticker'; image: ImageBitmap; now: number }
 type EffectMessage = { type: 'effect'; id: string; now: number }
-type Message = { type: 'init' } | DrawMessage | AssetMessage | StickerMessage | EffectMessage
+type EmojiMessage = { type: 'emoji'; emoji: string; now: number }
+type Message = { type: 'init' } | DrawMessage | AssetMessage | StickerMessage | EffectMessage | EmojiMessage
 
 const WIDTH = 1920
 const HEIGHT = 1080
@@ -123,6 +124,9 @@ self.onmessage = (event: MessageEvent<Message>) => {
       else if (message.id === 'flash') engine.triggerFlash(message.now)
       return
     }
+    case 'emoji':
+      compositor?.overlayEngine.triggerEmoji(message.emoji, message.now)
+      return
     default:
       return
   }

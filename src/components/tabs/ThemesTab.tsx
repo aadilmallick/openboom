@@ -44,7 +44,11 @@ export function ThemesTab() {
           <button
             type="button"
             className="btn btn-sm"
-            onClick={() => void downloadBrandKit()}
+            onClick={() =>
+              void downloadBrandKit().catch((error: unknown) =>
+                toast(error instanceof Error ? error.message : 'That brand kit could not be exported', 'error'),
+              )
+            }
             data-testid="brand-export"
           >
             <Package className="size-3.5" />

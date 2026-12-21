@@ -1,6 +1,24 @@
 import { exportName } from './format'
-import { DEFAULT_LAYOUT, DEFAULT_THEME, DEFAULT_TIMER, DEFAULT_VIDEO } from './options'
-import { getAsset, putAsset } from '../storage/localDb'
+import {
+  BACKDROPS,
+  BACKGROUND_MODES,
+  COLOR_PRESETS,
+  DEFAULT_LAYOUT,
+  DEFAULT_THEME,
+  DEFAULT_TIMER,
+  DEFAULT_VIDEO,
+  FONT_PAIRS,
+  LAYOUTS,
+  LOGO_CORNERS,
+  PIP_CORNERS,
+  PIP_SHAPES,
+  PIP_SIZES,
+  SPLIT_RATIOS,
+  THEME_PRESETS,
+  TIMER_MODES,
+  TIMER_POSITIONS,
+} from './options'
+import { deleteAsset, getAsset, putAsset } from '../storage/localDb'
 import { useRuntimeStore } from '../store/useRuntimeStore'
 import { useStudioStore } from '../store/useStudioStore'
 import type { AssetKind, LayoutSettings, ThemeSettings, TimerSettings, VideoSettings } from '../types/studio'
@@ -12,12 +30,144 @@ export type BrandKit = {
   version: 1
   exportedAt: string
   settings: {
-    theme: ThemeSettings
-    video: VideoSettings
-    layout: LayoutSettings
-    timer: TimerSettings
+    theme?: Partial<ThemeSettings>
+    video?: Partial<VideoSettings>
+    layout?: Partial<LayoutSettings>
+    timer?: Partial<TimerSettings>
   }
-  assets: BrandKitAsset[]
+  assets?: BrandKitAsset[]
+}
+
+const ASSET_KINDS = new Set<AssetKind>(['logo', 'background', 'sticker'])
+const THEME_PRESET_IDS = new Set<string>(THEME_PRESETS.map((p) => p.id))
+const FONT_PAIR_IDS = new Set<string>(FONT_PAIRS.map((f) => f.id))
+const BACKDROP_IDS = new Set<string>(BACKDROPS.map((b) => b.id))
+const LOGO_CORNER_IDS = new Set<string>(LOGO_CORNERS.map((c) => c.id))
+const COLOR_PRESET_IDS = new Set<string>(COLOR_PRESETS.map((p) => p.id))
+const BACKGROUND_MODE_IDS = new Set<string>(BACKGROUND_MODES.map((m) => m.id))
+const LAYOUT_IDS = new Set<string>(LAYOUTS.map((l) => l.id))
+const PIP_CORNER_IDS = new Set<string>(PIP_CORNERS.map((c) => c.id))
+const PIP_SHAPE_IDS = new Set<string>(PIP_SHAPES.map((s) => s.id))
+const PIP_SIZE_IDS = new Set<string>(PIP_SIZES.map((s) => s.id))
+const SPLIT_RATIO_IDS = new Set<number>(SPLIT_RATIOS.map((r) => r.id))
+const TIMER_MODE_IDS = new Set<string>(TIMER_MODES.map((m) => m.id))
+const TIMER_POSITION_IDS = new Set<string>(TIMER_POSITIONS.map((p) => p.id))
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isStringOrUndefined(value: unknown): boolean {
+  return value === undefined || typeof value === 'string'
+}
+
+function isBooleanOrUndefined(value: unknown): boolean {
+  return value === undefined || typeof value === 'boolean'
+}
+
+function isFiniteNumberOrUndefined(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isFinite(value))
+}
+
+function isNullableNumberOrUndefined(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === 'number' && Number.isFinite(value))
+}
+
+function isEnumOrUndefined<T extends string | number>(value: unknown, allowed: Set<T>): boolean {
+  return value === undefined || allowed.has(value as T)
+}
+
+function validateTheme(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!isPlainObject(value)) return false
+  return (
+    isEnumOrUndefined(value.preset, THEME_PRESET_IDS) &&
+    isStringOrUndefined(value.name) &&
+    isStringOrUndefined(value.title) &&
+    isStringOrUndefined(value.location) &&
+    isStringOrUndefined(value.statusMessage) &&
+    isBooleanOrUndefined(value.showName) &&
+    isBooleanOrUndefined(value.showTitle) &&
+    isBooleanOrUndefined(value.showLocation) &&
+    isBooleanOrUndefined(value.showClock) &&
+    isBooleanOrUndefined(value.showLogo) &&
+    isNullableNumberOrUndefined(value.logoAssetId) &&
+    isEnumOrUndefined(value.logoCorner, LOGO_CORNER_IDS) &&
+    isFiniteNumberOrUndefined(value.logoScale) &&
+    isStringOrUndefined(value.accent) &&
+    isEnumOrUndefined(value.fontPair, FONT_PAIR_IDS) &&
+    isEnumOrUndefined(value.backdrop, BACKDROP_IDS) &&
+    isNullableNumberOrUndefined(value.backdropAssetId) &&
+    isBooleanOrUndefined(value.showLowerThird)
+  )
+}
+
+function validateVideo(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!isPlainObject(value)) return false
+  return (
+    isStringOrUndefined(value.deviceId) &&
+    isStringOrUndefined(value.microphoneId) &&
+    isBooleanOrUndefined(value.mirror) &&
+    isFiniteNumberOrUndefined(value.zoom) &&
+    isFiniteNumberOrUndefined(value.panX) &&
+    isFiniteNumberOrUndefined(value.panY) &&
+    isFiniteNumberOrUndefined(value.brightness) &&
+    isFiniteNumberOrUndefined(value.contrast) &&
+    isFiniteNumberOrUndefined(value.saturation) &&
+    isFiniteNumberOrUndefined(value.warmth) &&
+    isFiniteNumberOrUndefined(value.smoothing) &&
+    isEnumOrUndefined(value.preset, COLOR_PRESET_IDS) &&
+    isEnumOrUndefined(value.bgMode, BACKGROUND_MODE_IDS) &&
+    isFiniteNumberOrUndefined(value.blur) &&
+    isStringOrUndefined(value.bgId) &&
+    isNullableNumberOrUndefined(value.bgAssetId) &&
+    isStringOrUndefined(value.chromaColor) &&
+    isFiniteNumberOrUndefined(value.similarity) &&
+    isFiniteNumberOrUndefined(value.smoothness) &&
+    isFiniteNumberOrUndefined(value.spill)
+  )
+}
+
+function validateLayout(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!isPlainObject(value)) return false
+  return (
+    isEnumOrUndefined(value.layout, LAYOUT_IDS) &&
+    isEnumOrUndefined(value.pipCorner, PIP_CORNER_IDS) &&
+    isEnumOrUndefined(value.pipShape, PIP_SHAPE_IDS) &&
+    isEnumOrUndefined(value.pipSize, PIP_SIZE_IDS) &&
+    isEnumOrUndefined(value.split, SPLIT_RATIO_IDS) &&
+    isBooleanOrUndefined(value.screenPadding) &&
+    isBooleanOrUndefined(value.magnify) &&
+    isFiniteNumberOrUndefined(value.zoomLevel) &&
+    isFiniteNumberOrUndefined(value.zoomX) &&
+    isFiniteNumberOrUndefined(value.zoomY) &&
+    isBooleanOrUndefined(value.camOff) &&
+    isStringOrUndefined(value.camOffMessage)
+  )
+}
+
+function validateTimer(value: unknown): boolean {
+  if (value === undefined) return true
+  if (!isPlainObject(value)) return false
+  return (
+    isEnumOrUndefined(value.mode, TIMER_MODE_IDS) &&
+    isFiniteNumberOrUndefined(value.durationSec) &&
+    isStringOrUndefined(value.topic) &&
+    isEnumOrUndefined(value.position, TIMER_POSITION_IDS)
+  )
+}
+
+function validateAsset(value: unknown): value is BrandKitAsset {
+  if (!isPlainObject(value)) return false
+  return (
+    typeof value.kind === 'string' &&
+    ASSET_KINDS.has(value.kind as AssetKind) &&
+    typeof value.name === 'string' &&
+    typeof value.type === 'string' &&
+    typeof value.data === 'string'
+  )
 }
 
 function readAsDataUrl(blob: Blob): Promise<string> {
@@ -30,7 +180,15 @@ function readAsDataUrl(blob: Blob): Promise<string> {
 }
 
 function blobFromDataUrl(data: string): Blob {
-  const [head, body = ''] = data.split(',')
+  const comma = data.indexOf(',')
+  if (!data.startsWith('data:') || comma === -1) {
+    throw new Error('Brand kit asset is not a valid data URL')
+  }
+  const head = data.slice(0, comma)
+  const body = data.slice(comma + 1)
+  if (!head.includes(';base64')) {
+    throw new Error('Brand kit asset must be base64-encoded')
+  }
   const type = head.slice(head.indexOf(':') + 1, head.indexOf(';')) || 'application/octet-stream'
   const binary = atob(body)
   const bytes = new Uint8Array(binary.length)
@@ -68,9 +226,23 @@ export async function downloadBrandKit(): Promise<void> {
 }
 
 function isBrandKit(value: unknown): value is BrandKit {
-  if (!value || typeof value !== 'object') return false
-  const kit = value as Partial<BrandKit>
-  return kit.app === 'openboom' && !!kit.settings && typeof kit.settings === 'object'
+  if (!isPlainObject(value)) return false
+  if (value.app !== 'openboom') return false
+  if (value.version !== undefined && value.version !== 1) return false
+  if (!isPlainObject(value.settings)) return false
+  const settings = value.settings
+  if (
+    !validateTheme(settings.theme) ||
+    !validateVideo(settings.video) ||
+    !validateLayout(settings.layout) ||
+    !validateTimer(settings.timer)
+  ) {
+    return false
+  }
+  if (value.assets !== undefined) {
+    if (!Array.isArray(value.assets) || !value.assets.every(validateAsset)) return false
+  }
+  return true
 }
 
 /** Re-inserts bundled art under fresh ids and applies the shared look. */
@@ -79,15 +251,30 @@ export async function importBrandKit(file: File): Promise<void> {
   const parsed: unknown = JSON.parse(await file.text())
   if (!isBrandKit(parsed)) throw new Error('That file is not an OpenBoom brand kit')
 
+  const decodedAssets = (parsed.assets ?? []).map((asset) => ({
+    kind: asset.kind,
+    name: asset.name,
+    type: asset.type,
+    blob: blobFromDataUrl(asset.data),
+  }))
+
   const ids: Partial<Record<AssetKind, number>> = {}
-  for (const asset of parsed.assets ?? []) {
-    ids[asset.kind] = await putAsset({
-      kind: asset.kind,
-      name: asset.name,
-      type: asset.type,
-      blob: blobFromDataUrl(asset.data),
-      createdAt: Date.now(),
-    })
+  const insertedIds: number[] = []
+  try {
+    for (const asset of decodedAssets) {
+      const id = await putAsset({
+        kind: asset.kind,
+        name: asset.name,
+        type: asset.type,
+        blob: asset.blob,
+        createdAt: Date.now(),
+      })
+      insertedIds.push(id)
+      ids[asset.kind] = id
+    }
+  } catch (error) {
+    await Promise.all(insertedIds.map((id) => deleteAsset(id).catch(() => undefined)))
+    throw error
   }
 
   const theme: ThemeSettings = {

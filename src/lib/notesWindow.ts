@@ -24,7 +24,7 @@ export function supportsSecondDisplay(): boolean {
  * Opens the prompter. The window is created synchronously (so the click gesture
  * is still valid) and then moved to a second display once Chrome answers.
  */
-export async function openNotesWindow(): Promise<Window | null> {
+export async function openNotesWindow(onOpen?: (win: Window) => void): Promise<Window | null> {
   const win = window.open(
     '',
     'openboom-notes',
@@ -33,6 +33,7 @@ export async function openNotesWindow(): Promise<Window | null> {
   if (!win) return null
 
   paintWindow(win, { title: 'OpenBoom · Presenter notes' })
+  onOpen?.(win)
 
   const details = (window as WindowWithScreenDetails).getScreenDetails
   if (details) {

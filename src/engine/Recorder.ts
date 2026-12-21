@@ -71,7 +71,7 @@ export async function detectRecorderCaps(): Promise<RecorderCaps> {
 
 export type RecorderStartOptions = {
   canvas: HTMLCanvasElement
-  writable: FileSystemWritableFileStream
+  writable: WritableStream<{ type: 'write'; data: Uint8Array<ArrayBuffer>; position?: number } | Uint8Array<ArrayBuffer>> | FileSystemWritableFileStream
   caps: RecorderCaps
   audioTrack?: MediaStreamTrack | null
   fps: number
@@ -82,7 +82,7 @@ export class Recorder {
   private videoSource: CanvasSource | null = null
   private audioBufferSource: AudioBufferSource | null = null
   private audioTrackSource: MediaStreamAudioTrackSource | null = null
-  private writable: FileSystemWritableFileStream | null = null
+  private writable: RecorderStartOptions['writable'] | null = null
   private inFlight = false
   paused = false
   readonly frameDuration: number

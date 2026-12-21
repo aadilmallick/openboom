@@ -71,8 +71,8 @@ export function registerServiceWorker(): void {
 
   const hadController = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // The very first install also fires this; only a real update reloads.
-    if (hadController) reloadOnce()
+    // The very first install also fires this; only a real update accepted by this tab reloads.
+    if (hadController && state.applying) reloadOnce()
   })
 
   const start = () => void watch(hadController)

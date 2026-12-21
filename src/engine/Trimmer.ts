@@ -38,7 +38,8 @@ export async function trimRecording(
         ? { video: { width: 1080, height: 1920, fit: 'cover' as const, frameRate: 30 } }
         : {}),
     })
-    if (!conversion.isValid) {
+    const discardedVideo = conversion.discardedTracks.find((item) => item.track.isVideoTrack())
+    if (!conversion.isValid || discardedVideo) {
       const reasons = conversion.discardedTracks.map((track) => track.reason).join(', ')
       throw new Error(`This take cannot be trimmed (${reasons || 'unsupported tracks'})`)
     }

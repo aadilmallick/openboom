@@ -18,6 +18,13 @@ function isTypingTarget(target: EventTarget | null): boolean {
   )
 }
 
+function isInteractiveControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return !!target.closest(
+    'button, a[href], summary, input, select, textarea, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="radio"], [role="tab"], [role="menuitem"]',
+  )
+}
+
 export function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -49,6 +56,7 @@ export function useShortcuts(): void {
       }
 
       if (key === ' ' || key === 'Spacebar') {
+        if (!event.shiftKey && isInteractiveControl(event.target)) return
         event.preventDefault()
         // Shift+Space always drives the take; Space drives the run of show.
         if (event.shiftKey) {

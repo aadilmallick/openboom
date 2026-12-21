@@ -47,10 +47,11 @@ export class StudioEngine {
   private lastElapsedPush = 0
   private lastLevelPush = 0
   private lastCheckpoint = 0
-  private lastWorkerFrameAt = 0
-  private workerFrames = 0
-  private workerLogoId: number | null | undefined
-  private workerWallpaperId: number | null | undefined
+  private workerInFlight = 0
+  private workerDrawStartedAt = 0
+  private workerLogoImage: HTMLImageElement | null | undefined
+  private workerWallpaperImage: HTMLImageElement | null | undefined
+  private recordFlush: (() => Promise<void>) | null = null
   private writeFailures = 0
   private session: TakeSession | null = null
   private mountedContainer: HTMLElement | null = null
@@ -352,8 +353,9 @@ export class StudioEngine {
     this.compositor.reducedMotion = runtime.reducedMotion
     if (this.composerWorker) {
       this.syncWorkerAssets()
-      this.postFrameToWorker(input, now)
-      if (this.workerFrames > 0 && now - this.lastWorkerFrameAt > STALL_MS) {
+      if (this.workerInFlight === 0) {
+        this.postFrameToWorker(input, now)
+      } else if (now - this.workerDrawStartedAt > STALL_MS) {
         this.failOffThread('Off-thread compositing stalled — back on the main thread')
       }
     } else {
@@ -517,10 +519,10 @@ export class StudioEngine {
       worker.onerror = () => this.failOffThread('Off-thread compositing failed — back on the main thread')
       worker.postMessage({ type: 'init' })
       this.composerWorker = worker
-      this.lastWorkerFrameAt = performance.now()
-      this.workerFrames = 0
-      this.workerLogoId = undefined
-      this.workerWallpaperId = undefined
+      this.workerInFlight = 0
+      this.workerDrawStartedAt = 0
+      this.workerLogoImage = undefined
+      this.workerWallpaperImage = undefined
       return true
     } catch {
       return false
@@ -531,9 +533,10 @@ export class StudioEngine {
     if (!this.composerWorker) return
     this.composerWorker.terminate()
     this.composerWorker = null
-    this.workerFrames = 0
-    this.workerLogoId = undefined
-    this.workerWallpaperId = undefined
+    this.workerInFlight = 0
+    this.workerDrawStartedAt = 0
+    this.workerLogoImage = undefined
+    this.workerWallpaperImage = undefined
   }
 
   private failOffThread(message: string): void {
@@ -544,14 +547,16 @@ export class StudioEngine {
   }
 
   private onWorkerMessage(message: WorkerMessage): void {
+    if (message.type === 'frame' || message.type === 'dropped' || message.type === 'error') {
+      this.workerInFlight = Math.max(0, this.workerInFlight - 1)
+      this.workerDrawStartedAt = this.workerInFlight > 0 ? performance.now() : 0
+    }
     if (message.type === 'frame') {
       try {
         this.compositor.ctx.drawImage(message.bitmap, 0, 0)
       } finally {
         message.bitmap.close()
       }
-      this.workerFrames += 1
-      this.lastWorkerFrameAt = performance.now()
       return
     }
     if (message.type === 'error') this.failOffThread(message.message)
@@ -560,16 +565,15 @@ export class StudioEngine {
   private syncWorkerAssets(): void {
     const worker = this.composerWorker
     if (!worker) return
-    const theme = useStudioStore.getState().theme
 
-    if (theme.logoAssetId !== this.workerLogoId) {
-      this.workerLogoId = theme.logoAssetId
+    if (this.logoImage !== this.workerLogoImage) {
+      this.workerLogoImage = this.logoImage
       const image = this.logoImage
       if (!image) worker.postMessage({ type: 'logo', image: null })
       else void this.sendBitmap(worker, 'logo', image)
     }
-    if (theme.backdropAssetId !== this.workerWallpaperId) {
-      this.workerWallpaperId = theme.backdropAssetId
+    if (this.wallpaperImage !== this.workerWallpaperImage) {
+      this.workerWallpaperImage = this.wallpaperImage
       const image = this.wallpaperImage
       if (!image) worker.postMessage({ type: 'wallpaper', image: null })
       else void this.sendBitmap(worker, 'wallpaper', image)
@@ -579,6 +583,11 @@ export class StudioEngine {
   private async sendBitmap(worker: Worker, type: 'logo' | 'wallpaper', image: HTMLImageElement): Promise<void> {
     try {
       const bitmap = await createImageBitmap(image)
+      const current = type === 'logo' ? this.workerLogoImage : this.workerWallpaperImage
+      if (this.composerWorker !== worker || current !== image) {
+        bitmap.close()
+        return
+      }
       worker.postMessage({ type, image: bitmap }, [bitmap])
     } catch {
       /* the image will simply stay absent in the worker */
@@ -621,6 +630,8 @@ export class StudioEngine {
       },
       transfer,
     )
+    this.workerInFlight += 1
+    if (this.workerInFlight === 1) this.workerDrawStartedAt = now
   }
 
   // ------------------------------------------------------------------ captures
@@ -646,7 +657,8 @@ export class StudioEngine {
       this.caps = caps
       await persistStorage()
       const fileName = `take-${Date.now()}.${caps.extension}`
-      const { writable } = await createRecordingWritable(fileName)
+      const { writable, flush } = await createRecordingWritable(fileName)
+      this.recordFlush = flush
       const audioTrack = this.audio.mixedTrack
       const rec = new Recorder(runtime.fps)
       rec.onWriteError = () => this.handleWriteError()
@@ -673,7 +685,7 @@ export class StudioEngine {
       this.writeFailures = 0
       // Journal the take so a crash or reload can still recover the footage.
       const session: TakeSession = {
-        id: uid('session'),
+        id: uid('take'),
         fileName,
         startedAt: this.recordStartedAt,
         elapsed: 0,
@@ -684,13 +696,14 @@ export class StudioEngine {
       }
       this.session = session
       this.lastCheckpoint = performance.now()
-      await saveTakeSession(session)
+      await saveTakeSession(session).catch(() => undefined)
       runtime.clearClips()
       runtime.setRecordElapsed(0)
       runtime.setRecording('recording')
       runtime.toast(`Recording ${caps.label}`, 'success')
       this.syncLoop()
     } catch (error) {
+      this.recordFlush = null
       const message = error instanceof Error ? error.message : 'Recording could not start'
       useRuntimeStore.getState().setRecording('idle')
       useRuntimeStore.getState().toast(message, 'error')
@@ -719,7 +732,8 @@ export class StudioEngine {
       clips: [...useRuntimeStore.getState().clips],
     }
     this.session = next
-    void saveTakeSession(next)
+    void this.recordFlush?.()
+    void saveTakeSession(next).catch(() => undefined)
   }
 
   pauseRecording(): void {
@@ -756,11 +770,12 @@ export class StudioEngine {
       this.audioPump = null
       await this.rec.stop()
       this.rec = null
+      this.recordFlush = null
       const file = await getRecordingFile(fileName)
       if (!file) throw new Error('The take could not be read back from local storage')
       const extension = (fileName.split('.').pop() ?? 'mp4') as 'mp4' | 'webm'
       const meta: RecordingMeta = {
-        id: uid('take'),
+        id: session?.id ?? uid('take'),
         title: `Take · ${new Date(startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
         durationSec: Math.max(0.1, duration),
         sizeBytes: file.size,
@@ -774,9 +789,9 @@ export class StudioEngine {
         videoCodec: this.caps?.label ?? 'H.264',
       }
       await saveRecordingMeta(meta)
-      if (session) await deleteTakeSession(session.id)
-      this.session = null
       runtime.upsertRecording(meta)
+      if (session) await deleteTakeSession(session.id).catch(() => undefined)
+      this.session = null
       runtime.setRecording('idle')
       runtime.setRecordElapsed(0)
       runtime.clearClips()
@@ -787,6 +802,7 @@ export class StudioEngine {
       this.syncLoop()
     } catch (error) {
       this.rec = null
+      this.recordFlush = null
       // Keep the journal: the partial file is still on disk for recovery.
       runtime.setRecording('idle')
       runtime.setRecordElapsed(0)
@@ -816,7 +832,11 @@ export class StudioEngine {
     if (!def) return
     const now = performance.now()
     if (this.composerWorker) {
-      this.composerWorker.postMessage({ type: 'effect', id: def.id, now })
+      if (def.kind === 'effect') {
+        this.composerWorker.postMessage({ type: 'effect', id: def.id, now })
+      } else {
+        this.composerWorker.postMessage({ type: 'emoji', emoji: def.emoji, now })
+      }
       return
     }
     if (def.kind === 'effect') {

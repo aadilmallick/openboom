@@ -1,36 +1,42 @@
-import { uid } from './format'
 import { refreshLibrary } from './library'
 import { deleteTakeSession, listTakeSessions, saveRecordingMeta, type TakeSession } from '../storage/localDb'
 import { estimateStorage, getRecordingFile } from '../storage/opfs'
 import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 
+type DurationProbe = { ok: boolean; duration: number }
+
+let recoveryInFlight: Promise<RecordingMeta[]> | null = null
+
 /** Reads duration by letting Chrome sniff the container; truncated MP4s often still play. */
-function probeDuration(file: File): Promise<number> {
+function probeDuration(file: File): Promise<DurationProbe> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file)
     const video = document.createElement('video')
     video.preload = 'metadata'
     video.muted = true
     let settled = false
-    const finish = (value: number) => {
+    const finish = (result: DurationProbe) => {
       if (settled) return
       settled = true
+      window.clearTimeout(timer)
       URL.revokeObjectURL(url)
       video.removeAttribute('src')
-      resolve(value)
+      resolve(result)
     }
     video.addEventListener('loadedmetadata', () => {
-      finish(Number.isFinite(video.duration) ? video.duration : 0)
+      finish({ ok: true, duration: Number.isFinite(video.duration) ? video.duration : 0 })
     })
-    video.addEventListener('error', () => finish(0))
-    window.setTimeout(() => finish(Number.isFinite(video.duration) ? video.duration : 0), 4000)
+    video.addEventListener('error', () => finish({ ok: false, duration: 0 }))
+    const timer = window.setTimeout(() => {
+      finish({ ok: false, duration: 0 })
+    }, 4000)
     video.src = url
   })
 }
 
 function metaFromSession(session: TakeSession, file: File, duration: number): RecordingMeta {
   return {
-    id: uid('take'),
+    id: session.id,
     title: `Recovered · ${new Date(session.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
     durationSec: Math.max(0.3, duration || session.elapsed),
     sizeBytes: file.size,
@@ -45,14 +51,7 @@ function metaFromSession(session: TakeSession, file: File, duration: number): Re
   }
 }
 
-/**
- * Takes are written to OPFS as the take runs, but only finalized on Stop. If the
- * tab dies first, the file is still on disk — this promotes anything playable
- * back into the library.
- */
-export async function recoverUnfinishedTakes(): Promise<RecordingMeta[]> {
-  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return []
-
+async function runRecovery(): Promise<RecordingMeta[]> {
   const sessions = await listTakeSessions()
   if (sessions.length === 0) return []
 
@@ -64,10 +63,11 @@ export async function recoverUnfinishedTakes(): Promise<RecordingMeta[]> {
       await deleteTakeSession(session.id)
       continue
     }
-    const duration = await probeDuration(file)
-    const meta = metaFromSession(session, file, duration)
+    const probe = await probeDuration(file)
+    if (!probe.ok) continue
+    const meta = metaFromSession(session, file, probe.duration)
     await saveRecordingMeta(meta)
-    await deleteTakeSession(session.id)
+    await deleteTakeSession(session.id).catch(() => undefined)
     recovered.push(meta)
   }
 
@@ -83,6 +83,28 @@ export async function recoverUnfinishedTakes(): Promise<RecordingMeta[]> {
     )
   }
   return recovered
+}
+
+/**
+ * Takes are written to OPFS as the take runs, but only finalized on Stop. If the
+ * tab dies first, the file is still on disk — this promotes anything playable
+ * back into the library.
+ */
+export async function recoverUnfinishedTakes(): Promise<RecordingMeta[]> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return []
+  if (recoveryInFlight) return recoveryInFlight
+
+  const task = (async () => {
+    if (navigator.locks?.request) {
+      return navigator.locks.request('openboom:recover-unfinished-takes', () => runRecovery())
+    }
+    return runRecovery()
+  })().finally(() => {
+    if (recoveryInFlight === task) recoveryInFlight = null
+  })
+
+  recoveryInFlight = task
+  return task
 }
 
 export async function freeDiskBytes(): Promise<number> {

@@ -11,12 +11,12 @@ type Snapshot = {
   favorites: string[]
   customStickerIds: number[]
   cues: Cue[]
+  cueIndex: number | null
 }
 
 type StudioState = Snapshot & {
   past: Snapshot[]
   future: Snapshot[]
-  cueIndex: number | null
   setTheme: (patch: Partial<ThemeSettings>) => void
   setVideo: (patch: Partial<VideoSettings>) => void
   setLayout: (patch: Partial<LayoutSettings>) => void
@@ -47,6 +47,7 @@ function snapshot(state: Snapshot): Snapshot {
     favorites: state.favorites,
     customStickerIds: state.customStickerIds,
     cues: state.cues,
+    cueIndex: state.cueIndex,
   }
 }
 
@@ -57,6 +58,11 @@ function withHistory(state: StudioState, patch: Partial<Snapshot>): Partial<Stud
     past: [...state.past.slice(-(HISTORY_LIMIT - 1)), snapshot(state)],
     future: [],
   }
+}
+
+function clampCueIndex(cueIndex: number | null, cues: Cue[]): number | null {
+  if (cueIndex == null || cueIndex < 0 || cueIndex >= cues.length) return null
+  return cueIndex
 }
 
 export const useStudioStore = create<StudioState>()(
@@ -104,17 +110,19 @@ export const useStudioStore = create<StudioState>()(
             s.cueIndex == null || index === -1 || index > s.cueIndex
               ? s.cueIndex
               : Math.max(0, Math.min(cues.length - 1, s.cueIndex - (index <= s.cueIndex ? 1 : 0)))
-          return { ...withHistory(s, { cues }), cueIndex: cues.length ? cueIndex : null }
+          return withHistory(s, { cues, cueIndex: cues.length ? cueIndex : null })
         }),
       moveCue: (id, direction) =>
         set((s) => {
           const index = s.cues.findIndex((cue) => cue.id === id)
           const target = index + direction
           if (index === -1 || target < 0 || target >= s.cues.length) return {}
+          const activeId = s.cueIndex != null ? (s.cues[s.cueIndex]?.id ?? null) : null
           const cues = [...s.cues]
           const [moved] = cues.splice(index, 1)
           cues.splice(target, 0, moved)
-          return withHistory(s, { cues })
+          const nextIndex = activeId != null ? cues.findIndex((cue) => cue.id === activeId) : -1
+          return withHistory(s, { cues, cueIndex: nextIndex === -1 ? null : nextIndex })
         }),
 
       undo: () =>
@@ -123,6 +131,7 @@ export const useStudioStore = create<StudioState>()(
           if (!previous) return {}
           return {
             ...previous,
+            cueIndex: clampCueIndex(previous.cueIndex, previous.cues),
             past: s.past.slice(0, -1),
             future: [snapshot(s), ...s.future].slice(0, HISTORY_LIMIT),
           }
@@ -133,6 +142,7 @@ export const useStudioStore = create<StudioState>()(
           if (!next) return {}
           return {
             ...next,
+            cueIndex: clampCueIndex(next.cueIndex, next.cues),
             future: s.future.slice(1),
             past: [...s.past, snapshot(s)].slice(-HISTORY_LIMIT),
           }
@@ -149,6 +159,7 @@ export const useStudioStore = create<StudioState>()(
             favorites: DEFAULT_FAVORITES,
             customStickerIds: [],
             cues: [],
+            cueIndex: null,
           }),
         ),
     }),

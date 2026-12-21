@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { AssetKind } from '../types/studio'
-import type { RecordingMeta } from '../store/useRuntimeStore'
+import { useRuntimeStore, type RecordingMeta } from '../store/useRuntimeStore'
 
 export type AssetRecord = {
   id?: number
@@ -42,10 +42,27 @@ interface OpenBoomDB extends DBSchema {
 }
 
 let dbPromise: Promise<IDBPDatabase<OpenBoomDB>> | null = null
+let pendingCloseUnsubscribe: (() => void) | null = null
+
+function closeOnIdle(db: IDBPDatabase<OpenBoomDB>, promise: Promise<IDBPDatabase<OpenBoomDB>>) {
+  if (useRuntimeStore.getState().recording === 'idle') {
+    db.close()
+    if (dbPromise === promise) dbPromise = null
+    return
+  }
+  if (pendingCloseUnsubscribe) return
+  pendingCloseUnsubscribe = useRuntimeStore.subscribe((state) => {
+    if (state.recording !== 'idle') return
+    pendingCloseUnsubscribe?.()
+    pendingCloseUnsubscribe = null
+    db.close()
+    if (dbPromise === promise) dbPromise = null
+  })
+}
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<OpenBoomDB>('openboom', 2, {
+    const promise = openDB<OpenBoomDB>('openboom', 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('assets')) {
           const store = db.createObjectStore('assets', { keyPath: 'id', autoIncrement: true })
@@ -60,7 +77,19 @@ function getDb() {
           store.createIndex('by-started', 'startedAt')
         }
       },
+      blocked() {
+        useRuntimeStore
+          .getState()
+          .toast('Close or reload older OpenBoom tabs to finish updating local storage', 'info')
+      },
+      blocking() {
+        void promise.then((db) => closeOnIdle(db, promise))
+      },
+      terminated() {
+        if (dbPromise === promise) dbPromise = null
+      },
     })
+    dbPromise = promise
   }
   return dbPromise
 }
